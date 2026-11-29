@@ -21,7 +21,7 @@ import { Customize } from "./Customize";
 const PRICE_IN_PER_M = 0.10;
 const PRICE_OUT_PER_M = 0.50;
 
-const CHANNELS = ["telegram", "whatsapp", "instagram", "messenger"] as const;
+const CHANNELS = ["telegram", "whatsapp", "instagram", "messenger", "email"] as const;
 
 /** Admin-only checks (context, sources, channels, add-ons, team, brand). Agents never trigger these reads. */
 async function adminState(tenantId: string): Promise<Omit<StepState, "tested">> {

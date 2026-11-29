@@ -4,7 +4,7 @@
 import { getData } from "../data";
 import { sendPush } from "./webpush";
 
-const CHANNEL: Record<string, string> = { telegram: "Telegram", whatsapp: "WhatsApp", instagram: "Instagram", messenger: "Messenger", manychat: "ManyChat", simulator: "Simulador" };
+const CHANNEL: Record<string, string> = { telegram: "Telegram", whatsapp: "WhatsApp", instagram: "Instagram", messenger: "Messenger", email: "Correo", manychat: "ManyChat", simulator: "Simulador" };
 
 async function deliver(tenantId: string, userIds: string[], n: { kind: "waiting" | "urgent" | "assigned" | "test"; title: string; body: string; url: string }) {
   const data = getData();

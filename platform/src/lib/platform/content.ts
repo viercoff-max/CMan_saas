@@ -61,7 +61,7 @@ export const draftBanner = {
 // ---------------- landing ----------------
 // Proposal B (design/landing-2026/PROPUESTA-B.md): customer SUPPORT for small, mid-size and large companies.
 // Channel availability always comes from lib/platform/channels.ts; the inbox and timeline examples only use channels
-// that work today, so the page never shows a conversation on a channel a visitor cannot connect yet.
+// a business can connect today (available or beta), never an announced one (a test checks it).
 export type LandingState = "bot" | "team" | "done";
 export interface LandingRow { name: string; ch: PublicChannel; time: string; text: string; state: LandingState; label: string; selected?: boolean }
 export interface LandingPin { time: string; ch: PublicChannel; text: string; state: LandingState; label: string; at: number; high?: boolean }
@@ -100,11 +100,11 @@ export const landing = {
       filters: ["Todas", "Para tu equipo · 2", "Resueltas"],
       rows: [
         { name: "Mariana R.", ch: "whatsapp", time: "01:14", text: "No me llega el código para entrar", state: "bot", label: "contestó el asistente" },
-        { name: "Raúl C.", ch: "telegram", time: "07:02", text: "¿Me reenvían la factura del pedido 4821?", state: "bot", label: "contestó el asistente" },
+        { name: "Raúl C.", ch: "email", time: "07:02", text: "¿Me reenvían la factura del pedido 4821?", state: "bot", label: "contestó el asistente" },
         { name: "Lalo M.", ch: "whatsapp", time: "12:30", text: "Mi pedido llegó dañado", state: "team", label: "para tu equipo · Ana", selected: true },
-        { name: "Jorge T.", ch: "telegram", time: "16:45", text: "¿Cómo cambio mi dirección?", state: "bot", label: "contestó el asistente" },
+        { name: "Jorge T.", ch: "messenger", time: "16:45", text: "¿Cómo cambio mi dirección?", state: "bot", label: "contestó el asistente" },
         { name: "Sofía L.", ch: "whatsapp", time: "22:48", text: "Quiero cancelar mi suscripción", state: "team", label: "para tu equipo" },
-        { name: "Diana P.", ch: "telegram", time: "Ayer", text: "Gracias, ya quedó", state: "done", label: "resuelta" },
+        { name: "Diana P.", ch: "instagram", time: "Ayer", text: "Gracias, ya quedó", state: "done", label: "resuelta" },
       ] satisfies LandingRow[],
       conv: {
         who: "Lalo M. · WhatsApp",
@@ -129,9 +129,9 @@ export const landing = {
       open: "tu horario de soporte · 9:00 a 19:00",
       pins: [
         { time: "01:14", ch: "whatsapp", text: "No me llega el código para entrar", state: "bot", label: "✓ contestó el asistente", at: 1.2 },
-        { time: "07:02", ch: "telegram", text: "¿Me reenvían la factura del pedido 4821?", state: "bot", label: "✓ contestó el asistente", at: 7, high: true },
-        { time: "12:30", ch: "whatsapp", text: "Mi pedido llegó dañado 😕", state: "team", label: "↪ lo tomó Ana", at: 12.5 },
-        { time: "16:45", ch: "telegram", text: "¿Cómo cambio mi dirección de envío?", state: "bot", label: "✓ contestó el asistente", at: 16.75, high: true },
+        { time: "07:02", ch: "email", text: "¿Me reenvían la factura del pedido 4821?", state: "bot", label: "✓ contestó el asistente", at: 7, high: true },
+        { time: "12:30", ch: "instagram", text: "Mi pedido llegó dañado 😕", state: "team", label: "↪ lo tomó Ana", at: 12.5 },
+        { time: "16:45", ch: "messenger", text: "¿Cómo cambio mi dirección de envío?", state: "bot", label: "✓ contestó el asistente", at: 16.75, high: true },
         { time: "22:48", ch: "whatsapp", text: "Quiero cancelar mi suscripción", state: "team", label: "↪ para tu equipo a las 9:00", at: 22.8 },
       ] satisfies LandingPin[],
     },
@@ -200,11 +200,11 @@ export const landing = {
       filters: ["All", "For your team · 2", "Resolved"],
       rows: [
         { name: "Mariana R.", ch: "whatsapp", time: "01:14", text: "My sign-in code never arrives", state: "bot", label: "answered by the assistant" },
-        { name: "Raúl C.", ch: "telegram", time: "07:02", text: "Can you resend the invoice for order 4821?", state: "bot", label: "answered by the assistant" },
+        { name: "Raúl C.", ch: "email", time: "07:02", text: "Can you resend the invoice for order 4821?", state: "bot", label: "answered by the assistant" },
         { name: "Lalo M.", ch: "whatsapp", time: "12:30", text: "My order arrived damaged", state: "team", label: "for your team · Ana", selected: true },
-        { name: "Jorge T.", ch: "telegram", time: "16:45", text: "How do I change my address?", state: "bot", label: "answered by the assistant" },
+        { name: "Jorge T.", ch: "messenger", time: "16:45", text: "How do I change my address?", state: "bot", label: "answered by the assistant" },
         { name: "Sofía L.", ch: "whatsapp", time: "22:48", text: "I want to cancel my subscription", state: "team", label: "for your team" },
-        { name: "Diana P.", ch: "telegram", time: "Yesterday", text: "Thanks, all sorted", state: "done", label: "resolved" },
+        { name: "Diana P.", ch: "instagram", time: "Yesterday", text: "Thanks, all sorted", state: "done", label: "resolved" },
       ] satisfies LandingRow[],
       conv: {
         who: "Lalo M. · WhatsApp",
@@ -229,9 +229,9 @@ export const landing = {
       open: "your support hours · 9:00 to 19:00",
       pins: [
         { time: "01:14", ch: "whatsapp", text: "My sign-in code never arrives", state: "bot", label: "✓ answered by the assistant", at: 1.2 },
-        { time: "07:02", ch: "telegram", text: "Can you resend the invoice for order 4821?", state: "bot", label: "✓ answered by the assistant", at: 7, high: true },
-        { time: "12:30", ch: "whatsapp", text: "My order arrived damaged 😕", state: "team", label: "↪ Ana took it", at: 12.5 },
-        { time: "16:45", ch: "telegram", text: "How do I change my delivery address?", state: "bot", label: "✓ answered by the assistant", at: 16.75, high: true },
+        { time: "07:02", ch: "email", text: "Can you resend the invoice for order 4821?", state: "bot", label: "✓ answered by the assistant", at: 7, high: true },
+        { time: "12:30", ch: "instagram", text: "My order arrived damaged 😕", state: "team", label: "↪ Ana took it", at: 12.5 },
+        { time: "16:45", ch: "messenger", text: "How do I change my delivery address?", state: "bot", label: "✓ answered by the assistant", at: 16.75, high: true },
         { time: "22:48", ch: "whatsapp", text: "I want to cancel my subscription", state: "team", label: "↪ for your team at 9:00", at: 22.8 },
       ] satisfies LandingPin[],
     },
@@ -285,31 +285,71 @@ export const landing = {
 export const pricing = {
   es: {
     metaTitle: "Precios",
-    metaDescription: "Planes Gratis, Pro y Negocio. Los precios todavía no están definidos.",
+    metaDescription: "Planes Gratis, Pro y Negocio. Cada plan se cotiza según tus canales y tu volumen: habla con un agente de ventas.",
     title: "Planes",
-    lead: "Los precios todavía no están definidos. No se cobra nada desde este sitio: cuando haya precios, se publicarán aquí antes de cobrar.",
-    priceTbd: "Precio por definir",
+    lead: "Cada plan se arma según tus canales, tu equipo y tu volumen de mensajes. Cuéntanos de tu operación y un agente de ventas te contacta con una propuesta. No se cobra nada desde este sitio.",
+    salesCta: "Contactar con un agente de ventas",
     cta: "Crear cuenta",
     plans: [
-      { name: "Gratis", for: "Para probar con tu negocio.", items: ["Un canal (Telegram o WhatsApp)", "Asistente con tu información", "Bandeja y simulador", "Uso de IA con un tope mensual bajo"] },
-      { name: "Pro", for: "Para un negocio con equipo.", items: ["Todo lo de Gratis", "Más uso de IA al mes", "Varios miembros del equipo", "Tu marca en el panel"] },
-      { name: "Negocio", for: "Para más volumen y más canales.", items: ["Todo lo de Pro", "El mayor tope de IA", "Más canales cuando estén disponibles", "Soporte prioritario"] },
+      { id: "free", name: "Gratis", for: "Para probar con tu negocio.", items: ["Un canal (Telegram, WhatsApp, Instagram, Messenger o correo)", "Asistente con tu información", "Bandeja y simulador", "Uso de IA con un tope mensual bajo"] },
+      { id: "pro", name: "Pro", for: "Para un negocio con equipo.", items: ["Todo lo de Gratis", "Más uso de IA al mes", "Varios miembros del equipo", "Tu marca en el panel"] },
+      { id: "business", name: "Negocio", for: "Para más volumen y más canales.", items: ["Todo lo de Pro", "El mayor tope de IA", "Todos los canales, y TikTok cuando esté disponible", "Soporte prioritario"] },
     ],
-    note: "Lo que incluye cada plan puede cambiar antes del lanzamiento. ¿No quieres hacer la parte técnica? Ofrecemos configuración asistida (WhatsApp, Telegram, Shopify y tu contexto) como soporte con costo adicional.",
+    note: "Lo que incluye cada plan puede cambiar antes del lanzamiento. ¿No quieres hacer la parte técnica? Ofrecemos configuración asistida (WhatsApp, Instagram, Messenger, correo, Telegram, Shopify y tu contexto) como soporte con costo adicional.",
   },
   en: {
     metaTitle: "Pricing",
-    metaDescription: "Free, Pro and Business plans. Prices are not defined yet.",
+    metaDescription: "Free, Pro and Business plans. Each plan is quoted for your channels and volume: talk to a sales agent.",
     title: "Plans",
-    lead: "Prices are not defined yet. Nothing is charged from this site: when there are prices, they will be published here before any charge.",
-    priceTbd: "Price to be defined",
+    lead: "Each plan is built around your channels, your team and your message volume. Tell us about your operation and a sales agent will contact you with a proposal. Nothing is charged from this site.",
+    salesCta: "Contact a sales agent",
     cta: "Create account",
     plans: [
-      { name: "Free", for: "To try it with your business.", items: ["One channel (Telegram or WhatsApp)", "Assistant with your information", "Inbox and simulator", "AI usage with a low monthly cap"] },
-      { name: "Pro", for: "For a business with a team.", items: ["Everything in Free", "More AI usage per month", "Several team members", "Your brand in the panel"] },
-      { name: "Business", for: "For more volume and more channels.", items: ["Everything in Pro", "The highest AI cap", "More channels as they become available", "Priority support"] },
+      { id: "free", name: "Free", for: "To try it with your business.", items: ["One channel (Telegram, WhatsApp, Instagram, Messenger or e-mail)", "Assistant with your information", "Inbox and simulator", "AI usage with a low monthly cap"] },
+      { id: "pro", name: "Pro", for: "For a business with a team.", items: ["Everything in Free", "More AI usage per month", "Several team members", "Your brand in the panel"] },
+      { id: "business", name: "Business", for: "For more volume and more channels.", items: ["Everything in Pro", "The highest AI cap", "Every channel, and TikTok when available", "Priority support"] },
     ],
-    note: "What each plan includes may change before launch. Rather skip the technical part? We offer assisted setup (WhatsApp, Telegram, Shopify and your context) as support for an additional fee.",
+    note: "What each plan includes may change before launch. Rather skip the technical part? We offer assisted setup (WhatsApp, Instagram, Messenger, e-mail, Telegram, Shopify and your context) as support for an additional fee.",
+  },
+} satisfies Record<Locale, unknown>;
+
+// ---------------- contact sales (/contacto) ----------------
+export const contactSales = {
+  es: {
+    metaTitle: "Hablar con ventas",
+    metaDescription: "Cuéntanos de tu operación de soporte y un agente de ventas te contacta con una propuesta.",
+    title: "Hablar con un agente de ventas",
+    lead: "Cuéntanos de tu negocio y de cómo atiendes hoy a tus clientes. Te contactamos para armar tu plan.",
+    name: "Tu nombre", company: "Empresa", email: "Correo", phone: "Teléfono (opcional)",
+    size: "Tamaño de la empresa", sizes: { "": "Elige una opción", small: "Pequeña (1 a 10 personas)", mid: "Mediana (11 a 100)", large: "Grande (más de 100)" },
+    plan: "Plan que te interesa", plans: { "": "Todavía no sé", free: "Gratis", pro: "Pro", business: "Negocio" },
+    message: "¿Qué necesitas?", messageHint: "Por ejemplo: canales, cuántos mensajes recibes al día y cuántas personas atienden.",
+    consent: "Acepto que usen estos datos para contactarme, como explica el",
+    privacy: "aviso de privacidad",
+    submit: "Enviar solicitud", sending: "Enviando…",
+    done: "¡Gracias! Recibimos tu solicitud. Un agente de ventas te escribirá pronto.",
+    errInvalid: "Revisa los datos: tu nombre y un correo válido son obligatorios.",
+    errConsent: "Para enviarlo, acepta el uso de tus datos para contactarte.",
+    errRate: "Recibimos varias solicitudes desde tu conexión. Intenta de nuevo en una hora.",
+    errUnknown: "No pudimos enviar tu solicitud. Intenta de nuevo en unos minutos.",
+  },
+  en: {
+    metaTitle: "Talk to sales",
+    metaDescription: "Tell us about your support operation and a sales agent will contact you with a proposal.",
+    title: "Talk to a sales agent",
+    lead: "Tell us about your business and how you serve your customers today. We will contact you to build your plan.",
+    name: "Your name", company: "Company", email: "E-mail", phone: "Phone (optional)",
+    size: "Company size", sizes: { "": "Choose an option", small: "Small (1 to 10 people)", mid: "Mid-size (11 to 100)", large: "Large (over 100)" },
+    plan: "Plan you are interested in", plans: { "": "Not sure yet", free: "Free", pro: "Pro", business: "Business" },
+    message: "What do you need?", messageHint: "For example: channels, how many messages you get per day and how many people answer them.",
+    consent: "I agree that this data is used to contact me, as explained in the",
+    privacy: "privacy notice",
+    submit: "Send request", sending: "Sending…",
+    done: "Thank you! We received your request. A sales agent will write to you soon.",
+    errInvalid: "Check the details: your name and a valid e-mail are required.",
+    errConsent: "To send it, agree to the use of your data to contact you.",
+    errRate: "We received several requests from your connection. Try again in an hour.",
+    errUnknown: "We could not send your request. Try again in a few minutes.",
   },
 } satisfies Record<Locale, unknown>;
 
@@ -326,11 +366,11 @@ export const privacy: Record<Locale, LegalDoc> = {
         "Datos de los clientes finales de cada negocio: nombre o usuario en el canal, identificador del chat, mensajes y, si el negocio lo activa, número de pedido y correo para consultar su estado. Aquí el responsable es cada negocio y {brand} actúa como encargado: trata esos datos solo para prestar el servicio al negocio y siguiendo sus instrucciones.",
       ] },
       { h: "3. Finalidades", p: [
-        "Primarias (necesarias para el servicio): crear y proteger la cuenta, contestar a los clientes del negocio con su información, pasar conversaciones a una persona, mostrar la bandeja, medir el uso de IA contra el tope del plan y cumplir obligaciones legales.",
+        "Primarias (necesarias para el servicio): crear y proteger la cuenta, contestar a los clientes del negocio con su información, pasar conversaciones a una persona, mostrar la bandeja, medir el uso de IA contra el tope del plan y cumplir obligaciones legales. Si llenas el formulario de contacto con ventas, usamos tu nombre, empresa, correo, teléfono y mensaje solo para responderte y preparar una propuesta.",
         "Secundarias: hoy no hay. Si se agregan (por ejemplo, boletines), se pedirá tu consentimiento y podrás negarte sin perder el servicio.",
       ] },
       { h: "4. Encargados y transferencias", p: [
-        "Para operar usamos proveedores que tratan datos por cuenta nuestra: Supabase (base de datos, autenticación y archivos), Vercel (alojamiento de la aplicación), Anthropic (modelo de IA que redacta respuestas; los mensajes se envían para generar la respuesta), y Telegram y Meta (WhatsApp, Instagram y Messenger) como canales por los que llegan y salen los mensajes. Si un negocio configura otro proveedor de IA (por ejemplo, OpenAI), los mensajes de ese negocio se envían a ese proveedor.",
+        "Para operar usamos proveedores que tratan datos por cuenta nuestra: Supabase (base de datos, autenticación y archivos), Vercel (alojamiento de la aplicación), Anthropic (modelo de IA que redacta respuestas; los mensajes se envían para generar la respuesta), Telegram y Meta (WhatsApp, Instagram y Messenger) como canales por los que llegan y salen los mensajes, y Resend cuando un negocio conecta su correo de atención (recibe y envía esos correos con la cuenta de Resend del propio negocio). Si un negocio configura otro proveedor de IA (por ejemplo, OpenAI), los mensajes de ese negocio se envían a ese proveedor.",
         "Algunos de estos proveedores pueden guardar datos fuera de México (por ejemplo, en Estados Unidos). La región de cada servicio y los contratos con cada proveedor están por confirmar.",
         "No vendemos datos personales ni los usamos para publicidad.",
       ] },
@@ -338,6 +378,7 @@ export const privacy: Record<Locale, LegalDoc> = {
         "Los mensajes y conversaciones se borran automáticamente después de 90 días (valor por defecto, configurable con un mínimo de 30). Las conversaciones escaladas por seguridad o motivos legales se conservan, pero el texto de sus mensajes se enmascara después de 365 días.",
         "Los avisos de traspaso a una persona se borran a los 30 días. Los registros de seguridad (intentos de inicio de sesión, límites) se borran a las 24 horas. Los correos de los clientes se guardan enmascarados en los mensajes.",
         "Los datos de cuenta se conservan mientras la cuenta exista y se eliminan cuando el negocio cierra su cuenta, salvo lo que la ley obligue a guardar.",
+        "Las solicitudes del formulario de contacto con ventas se borran automáticamente a los 12 meses, o antes si lo pides.",
       ] },
       { h: "6. Tus derechos (ARCO) y revocación", p: [
         "Puedes pedir acceso, rectificación, cancelación u oposición al tratamiento de tus datos, revocar tu consentimiento o limitar su uso escribiendo a {contact}, con tu nombre, un medio para responderte y qué pides. Si eres cliente de un negocio, también puedes pedírselo directamente al negocio. Responderemos en los plazos que marca la ley.",
@@ -363,11 +404,11 @@ export const privacy: Record<Locale, LegalDoc> = {
         "Data of each business's end customers: name or username on the channel, chat identifier, messages and, if the business enables it, an order number and e-mail to look up its status. Here each business is the controller and {brand} acts as processor: it handles that data only to provide the service to the business and following its instructions.",
       ] },
       { h: "3. Purposes", p: [
-        "Primary (needed for the service): create and protect the account, answer the business's customers with its information, hand conversations to a person, show the inbox, measure AI usage against the plan cap and meet legal obligations.",
+        "Primary (needed for the service): create and protect the account, answer the business's customers with its information, hand conversations to a person, show the inbox, measure AI usage against the plan cap and meet legal obligations. If you fill in the contact-sales form, we use your name, company, e-mail, phone and message only to answer you and prepare a proposal.",
         "Secondary: none today. If any are added (for example, newsletters), we will ask for your consent and you can refuse without losing the service.",
       ] },
       { h: "4. Processors and transfers", p: [
-        "To operate we use providers that process data on our behalf: Supabase (database, authentication and files), Vercel (application hosting), Anthropic (AI model that drafts replies; messages are sent to generate the reply), and Telegram and Meta (WhatsApp, Instagram and Messenger) as the channels messages arrive and leave through. If a business configures another AI provider (for example, OpenAI), that business's messages are sent to that provider.",
+        "To operate we use providers that process data on our behalf: Supabase (database, authentication and files), Vercel (application hosting), Anthropic (AI model that drafts replies; messages are sent to generate the reply), Telegram and Meta (WhatsApp, Instagram and Messenger) as the channels messages arrive and leave through, and Resend when a business connects its support e-mail (it receives and sends those e-mails with the business's own Resend account). If a business configures another AI provider (for example, OpenAI), that business's messages are sent to that provider.",
         "Some of these providers may store data outside Mexico (for example, in the United States). Each service's region and the contracts with each provider are still to be confirmed.",
         "We do not sell personal data or use it for advertising.",
       ] },
@@ -375,6 +416,7 @@ export const privacy: Record<Locale, LegalDoc> = {
         "Messages and conversations are deleted automatically after 90 days (default, configurable with a minimum of 30). Conversations escalated for safety or legal reasons are kept, but their message text is masked after 365 days.",
         "Handoff notices are deleted after 30 days. Security records (sign-in attempts, limits) are deleted after 24 hours. Customer e-mails are stored masked in messages.",
         "Account data is kept while the account exists and deleted when the business closes its account, except what the law requires us to keep.",
+        "Requests sent through the contact-sales form are deleted automatically after 12 months, or sooner if you ask.",
       ] },
       { h: "6. Your rights (ARCO) and withdrawal", p: [
         "You can ask for access, rectification, cancellation or objection to the processing of your data, withdraw your consent or limit its use by writing to {contact} with your name, a way to reply to you and what you are asking for. If you are a customer of a business, you can also ask the business directly. We will reply within the legal deadlines.",
@@ -398,7 +440,7 @@ export const terms: Record<Locale, LegalDoc> = {
     description: "Borrador de los términos de uso de {brand}.",
     intro: "Estos términos regulan el uso de {brand} por los negocios que crean una cuenta y por sus equipos. Al crear una cuenta los aceptas.",
     sections: [
-      { h: "1. El servicio", p: ["{brand}, operado por {entity}, es un asistente que contesta a los clientes de un negocio en canales de mensajería (hoy Telegram y WhatsApp; Instagram y Messenger más adelante) usando la información que el negocio le da, y un panel para que el equipo atienda las conversaciones."] },
+      { h: "1. El servicio", p: ["{brand}, operado por {entity}, es un asistente que contesta a los clientes de un negocio en canales de mensajería y por correo (hoy Telegram, WhatsApp, Instagram, Messenger y correo; TikTok más adelante) usando la información que el negocio le da, y un panel para que el equipo atienda las conversaciones."] },
       { h: "2. Cuentas", p: ["Debes dar datos verdaderos, cuidar tu contraseña y avisarnos de cualquier acceso no autorizado. El dueño del negocio decide quién entra a su equipo y con qué rol."] },
       { h: "3. Responsabilidades del negocio", p: [
         "Eres responsable de la información que cargas, de lo que tu equipo responde y de cumplir las leyes que te aplican (protección de datos, consumidor, publicidad) frente a tus clientes, incluido darles tu propio aviso de privacidad.",
@@ -418,7 +460,7 @@ export const terms: Record<Locale, LegalDoc> = {
     description: "Draft terms of use for {brand}.",
     intro: "These terms govern the use of {brand} by the businesses that create an account and by their teams. By creating an account you accept them.",
     sections: [
-      { h: "1. The service", p: ["{brand}, operated by {entity}, is an assistant that answers a business's customers on messaging channels (Telegram and WhatsApp today; Instagram and Messenger later) using the information the business gives it, plus a panel for the team to handle conversations."] },
+      { h: "1. The service", p: ["{brand}, operated by {entity}, is an assistant that answers a business's customers on messaging channels and by e-mail (Telegram, WhatsApp, Instagram, Messenger and e-mail today; TikTok later) using the information the business gives it, plus a panel for the team to handle conversations."] },
       { h: "2. Accounts", p: ["You must give true information, keep your password safe and tell us about any unauthorised access. The business owner decides who joins the team and with which role."] },
       { h: "3. The business's responsibilities", p: [
         "You are responsible for the information you upload, for what your team replies and for complying with the laws that apply to you (data protection, consumer, advertising) towards your customers, including giving them your own privacy notice.",

@@ -121,3 +121,17 @@ Menú → «Notificaciones» (todas las personas del equipo):
   para cambiarlos). "IA hoy" es lo reservado contra `PLATFORM_DAILY_TOKEN_CAP` (cota superior, no el gasto exacto).
 - Pendiente: registrar solicitudes ARCO manuales (hoy se ven las que cada negocio atiende y las de Meta), soporte
   asistido y facturación.
+
+## Canales Instagram, Messenger y correo + contacto de ventas (2026-11-29)
+- **Instagram y Messenger (beta):** igual que WhatsApp manual. Cada negocio usa SU app de Meta y en /channels pega el ID
+  (cuenta de Instagram o página de Facebook), la clave de acceso de la página y el App Secret. Al conectar le damos su
+  dirección de webhook (`/api/webhooks/instagram/<id>` o `/api/webhooks/messenger/<id>`) y su token de verificación.
+  La app de Meta debe estar publicada (Live) y con los permisos de mensajes aprobados para hablar con cualquier cliente.
+- **Correo (beta):** cada negocio usa SU cuenta de Resend. Paso 1: correo de atención (dominio verificado en Resend, con
+  recepción activada) + clave de API. Paso 2: crea en Resend un webhook `email.received` a la dirección que le damos y pega
+  su "Signing secret". Las respuestas salen desde su correo, en el mismo hilo; se ignoran respuestas automáticas.
+- **TikTok:** anunciado como "Próximamente" (sin conexión todavía).
+- **Precios → "Contactar con un agente de ventas":** abre /contacto. Las solicitudes llegan a la consola, pestaña
+  **Ventas** (/platform/sales): marcar contactada / cerrar / borrar. Se borran solas a los 365 días
+  (`SALES_LEAD_RETENTION_DAYS`). Hoy no llega correo de aviso: revisa la pestaña Ventas.
+- Requiere la migración `20261129120000_email_channel_sales_leads.sql` en Supabase ANTES de publicar el código.

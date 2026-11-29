@@ -43,7 +43,7 @@ vi.mock("@/lib/security/rate-limit", () => ({
     return { ok: n <= limit, retryAfterS: 0 };
   },
 }));
-vi.mock("@/lib/retention", () => ({ retentionDays: () => 90, legalHoldMaskDays: () => 365, outboxRetentionDays: () => 30 }));
+vi.mock("@/lib/retention", () => ({ retentionDays: () => 90, legalHoldMaskDays: () => 365, outboxRetentionDays: () => 30, salesLeadRetentionDays: () => 365 }));
 vi.mock("@/lib/demo/business", () => ({
   deleteDemoBusiness: async (id: string) => {
     if (!h.demo.has(id)) return { ok: false, error: "not_demo" };
@@ -110,13 +110,21 @@ vi.mock("@/lib/data", () => ({
       liftLegalHold: async (...a: unknown[]) => { h.calls.push("platform.lift"); h.lifts.push(a); return a[1] === "c-1"; },
     },
     audit: { log: async (tenantId: string, actor: string, action: string, detail = "") => { h.audit.push({ tenantId, actor, action, detail }); } },
+    salesLeads: {
+      list: async () => { h.calls.push("platform.leads"); return [
+        { id: "l-1", name: "Ana Pérez", company: "Ferretería Norte", email: "ana@example.test", phone: "+52 55 1234 5678", companySize: "mid", plan: "pro", message: "WhatsApp y correo", locale: "es", status: "new", createdAt: "2026-11-28T10:00:00Z", updatedAt: "2026-11-28T10:00:00Z" },
+      ]; },
+      countNew: async () => { h.calls.push("platform.leads.count"); return 1; },
+      setStatus: async (id: string, status: string) => { h.calls.push(`platform.leads.status:${id}:${status}`); return id === "l-1"; },
+      delete: async (id: string) => { h.calls.push(`platform.leads.delete:${id}`); return id === "l-1"; },
+    },
   }),
 }));
 
 import {
   aiCostUsd, buildAlerts, changePlan, deleteDemoTenant, integrationStatus, isInactive, liftLegalHold, loadAuditLog, loadCompliance,
-  loadOverview, loadSettings, loadTenantDetail, loadTenants, matchesFilter, parseFilter, projectMonth, reactivateTenant, setAiCap,
-  suspendTenant, type TenantRow,
+  loadOverview, loadSales, loadSettings, loadTenantDetail, loadTenants, matchesFilter, parseFilter, projectMonth, reactivateTenant, setAiCap,
+  suspendTenant, setLeadStatus, deleteLead, type TenantRow,
 } from "@/lib/platform/console";
 import { actorLabel, describeEvent } from "@/lib/platform/format";
 import { makeT } from "@/lib/i18n";
@@ -126,6 +134,7 @@ import TenantPage from "@/app/(platform)/platform/tenants/[id]/page";
 import CompliancePage from "@/app/(platform)/platform/compliance/page";
 import AuditPage from "@/app/(platform)/platform/audit/page";
 import SettingsPage from "@/app/(platform)/platform/settings/page";
+import SalesPage from "@/app/(platform)/platform/sales/page";
 
 const session = (userId: string, role: "owner" | "admin" | "agent"): AuthState => ({
   status: "ok", session: { userId, tenantId: "t-a", role, name: "Persona", email: `${userId}@example.test`, tenants: [{ id: "t-a", name: "Panadería Uno", role }] },
@@ -145,6 +154,7 @@ describe("access (cross-tenant negative)", () => {
     loadOverview({}, NOW), loadTenants({}, NOW), loadTenantDetail("t-a", NOW), loadCompliance(NOW), loadAuditLog(NOW), loadSettings(NOW, {}),
     suspendTenant("t-a", "payment", "panaderia-uno"), reactivateTenant("t-b"), changePlan("t-a", "business", "upgrade"),
     setAiCap("t-a", 5, "season"), deleteDemoTenant("t-d", "demo-abc"), liftLegalHold("t-a", "c-1", "resolved"),
+    loadSales(), setLeadStatus("l-1", "contacted"), deleteLead("l-1"),
   ];
   for (const role of ["owner", "admin", "agent"] as const) {
     it(`a tenant ${role} gets a 404 everywhere and nothing cross-tenant runs`, async () => {
@@ -243,6 +253,21 @@ describe("loaders and pages (platform admin)", () => {
     expect(page).toContain("Cambió el tope de IA · 2M → 3M · Temporada alta");
     expect(page).toContain("Suspender");
     expect(await rejection(TenantPage({ params: Promise.resolve({ id: "nope" }) }))).toBe("NEXT_HTTP_ERROR_FALLBACK;404");
+  });
+
+  it("sales contacts: listed for the platform admin; status and delete are audited with codes only", async () => {
+    const page = html(await SalesPage({ searchParams: Promise.resolve({}) }));
+    expect(page).toContain("Contactos de ventas");
+    expect(page).toContain("Ana Pérez");
+    expect(page).toContain('href="mailto:ana@example.test"');
+    expect(page).toContain("1 sin atender");
+    expect(await setLeadStatus("l-1", "contacted")).toEqual({ ok: true });
+    expect(await setLeadStatus("l-1", "lost")).toEqual({ ok: false, error: "invalid" });
+    expect(await deleteLead("nope")).toEqual({ ok: false, error: "not_found" });
+    expect(await deleteLead("l-1")).toEqual({ ok: true });
+    const rows = h.audit.filter((a) => a.action.startsWith("platform.lead."));
+    expect(rows.map((a) => [a.action, a.detail])).toEqual([["platform.lead.status", "contacted"], ["platform.lead.deleted", ""]]);
+    expect(JSON.stringify(rows)).not.toMatch(/Ana|ana@|1234/); // no personal data in the log
   });
 
   it("compliance and log pages", async () => {

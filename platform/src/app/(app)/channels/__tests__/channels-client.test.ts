@@ -9,7 +9,7 @@ vi.mock("../actions", () => ({
 }));
 
 import { LocaleProvider } from "@/lib/i18n-client";
-import { ChannelsClient, type AccountView, type ManychatView, type TelegramView, type WhatsAppView } from "../ChannelsClient";
+import { ChannelsClient, type AccountView, type EmailView, type ManychatView, type MetaOwnView, type TelegramView, type WhatsAppView } from "../ChannelsClient";
 import { whatsappPlatformReady } from "@/lib/platform/channels";
 import { channelsDict } from "../dict";
 
@@ -19,6 +19,13 @@ const meta = (status: AccountView["status"] = "disconnected"): AccountView[] =>
 const render = (telegram: TelegramView, accounts: AccountView[], locale: "es" | "en" = "es", whatsapp?: WhatsAppView, manychat?: ManychatView) =>
   // children passed as the third argument (react/no-children-prop); the cast only satisfies LocaleProvider's prop type.
   renderToStaticMarkup(createElement(LocaleProvider, { locale } as { locale: typeof locale; children: ReactNode }, createElement(ChannelsClient, { telegram, accounts, whatsapp, manychat })));
+const renderWith = (extra: { meta?: Partial<Record<"instagram" | "messenger", MetaOwnView>>; email?: EmailView }, accounts = meta()) =>
+  renderToStaticMarkup(createElement(LocaleProvider, { locale: "es" } as { locale: "es"; children: ReactNode }, createElement(ChannelsClient, { telegram: tgNoBot, accounts, ...extra })));
+const igView = (over: Partial<MetaOwnView> = {}): MetaOwnView => ({
+  channel: "instagram", status: "disconnected", name: "", canEdit: true, platformReady: false, mode: "none", webhook: "pending", webhookUrl: "", verifyToken: "", ...over,
+});
+const emView = (over: Partial<EmailView> = {}): EmailView => ({ status: "disconnected", canEdit: true, address: "", webhook: "pending", secretSet: false, webhookUrl: "", ...over });
+const available = (accounts: AccountView[]) => accounts.map((a) => ({ ...a, available: true }));
 
 describe("channels page", () => {
   it("tenant with no bot: HTTPS note does not claim a saved bot nor point at a missing button", () => {
@@ -103,11 +110,37 @@ describe("channels page", () => {
     expect(html).not.toContain(channelsDict.es["f.whatsapp.secret"]);
   });
 
-  it("Email is shown as coming soon (visual only: no form, no button)", () => {
+  it("TikTok is announced as 'Próximamente' with no form", () => {
     const html = render(tgNoBot, meta());
-    expect(html).toContain(channelsDict.es["c.email"]);
-    expect(html).toContain(channelsDict.es["email.soon"]);
-    expect(html.match(/Conectar y probar/g)).toHaveLength(1);
+    expect(html).toContain(channelsDict.es["c.tiktok"]);
+    expect(html).toContain(channelsDict.es["tiktok.soon"]);
+  });
+
+  it("Email (beta): admins get the address + key form; once connected, the webhook URL and the signing-secret field", () => {
+    const off = renderWith({ email: emView() });
+    expect(off).toContain(channelsDict.es["f.email.address"]);
+    expect(off).toContain(channelsDict.es["f.email.key"]);
+    expect(off).not.toContain(channelsDict.es["em.hook.title"]);
+    const on = renderWith({ email: emView({ status: "connected", address: "soporte@marca.test", webhookUrl: "https://app.example/api/webhooks/email/abc" }) });
+    expect(on).toContain("soporte@marca.test");
+    expect(on).toContain("https://app.example/api/webhooks/email/abc");
+    expect(on).toContain(channelsDict.es["em.secret"]);
+    const agent = renderWith({ email: emView({ status: "connected", address: "soporte@marca.test", canEdit: false }) });
+    expect(agent).toContain(channelsDict.es["em.adminOnly"]);
+    expect(agent).not.toContain(channelsDict.es["f.email.key"]);
+  });
+
+  it("Instagram / Messenger (beta): own-app form (App Secret required without the platform app) and, once connected, the webhook", () => {
+    const off = renderWith({ meta: { instagram: igView() } }, available(meta()));
+    expect(off).toContain(channelsDict.es["f.instagram.id"]);
+    expect(off).toContain(channelsDict.es["f.whatsapp.secret"]);
+    const on = renderWith({ meta: { instagram: igView({ status: "connected", name: "@mitienda", mode: "own_app", webhookUrl: "https://app.example/api/webhooks/instagram/abc", verifyToken: "VT123" }) } }, available(meta()));
+    expect(on).toContain("@mitienda");
+    expect(on).toContain("https://app.example/api/webhooks/instagram/abc");
+    expect(on).toContain("VT123");
+    const agent = renderWith({ meta: { instagram: igView({ status: "connected", canEdit: false, mode: "own_app" }) } }, available(meta()));
+    expect(agent).toContain(channelsDict.es["mo.adminOnly"]);
+    expect(agent).not.toContain("VT123");
   });
 
   it("ManyChat: admins see the key form; once connected, the endpoint, the Bearer token and the body to paste", () => {

@@ -6,7 +6,6 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAuthState } from "@/lib/auth";
 import { getLocale } from "@/lib/i18n";
-import { contactEmail } from "@/lib/platform/brand";
 import { CHANNEL_AVAILABILITY } from "@/lib/platform/channels";
 import { landing, type LandingState } from "@/lib/platform/content";
 import { publicMetadata } from "@/lib/platform/seo";
@@ -24,7 +23,7 @@ async function isSignedIn(): Promise<boolean> {
   catch { return false; } // auth backend not configured: show the public page
 }
 
-const CH_LETTER: Record<string, string> = { telegram: "T", whatsapp: "W", instagram: "I", messenger: "M", email: "@" };
+const CH_LETTER: Record<string, string> = { telegram: "T", whatsapp: "W", instagram: "I", messenger: "M", email: "@", tiktok: "♪" };
 const STATE_CLS: Record<LandingState, string> = { bot: s.stBot, team: s.stTeam, done: s.stDone };
 const GLYPH = ["var(--lila)", "var(--mango)", "var(--ink)", "var(--brand)", "var(--jade)", "var(--surface)"];
 
@@ -41,11 +40,8 @@ export default async function LandingPage() {
   if (await isSignedIn()) redirect("/dashboard");
   const locale = await getLocale();
   const c = landing[locale];
-  // "Talk to sales" only when there is somewhere to write to; until then the secondary action is the plans page.
-  const sales = contactEmail();
-  const second = sales
-    ? { href: `mailto:${sales}?subject=${encodeURIComponent(c.ctaSales)}`, label: c.ctaSales, mail: true }
-    : { href: "/precios", label: c.ctaPlans, mail: false };
+  // "Talk to sales" opens the contact form (/contacto); requests land in the platform console.
+  const second = { href: "/contacto", label: c.ctaSales, mail: false };
 
   return (
     <>

@@ -13,6 +13,7 @@ import { getData } from "../data";
 import { FB_GRAPH, IG_GRAPH, isInstagramLoginToken } from "./graph";
 import { TELEGRAM_TEXT_LIMIT, telegramCall, type TelegramFailure } from "./telegram";
 import { isManychatSubChannel, MANYCHAT_TEXT_LIMIT, manychatSendText, type ManychatSecrets } from "./manychat";
+import { sendEmailReply, type EmailChannelSecrets, type EmailThread } from "./email";
 
 const TIMEOUT_MS = 10_000;
 const HOUR = 60 * 60 * 1000;
@@ -166,9 +167,26 @@ async function sendManychat(tenantId: string, conv: Conversation, text: string):
   return manychatSendText(apiKey, conv.externalId, parts, sub);
 }
 
+/**
+ * E-mail (the business's own Resend account): one plain-text reply in the customer's thread, from the support address
+ * with the brand's display name. No messaging window for e-mail.
+ */
+async function sendEmail(tenantId: string, conv: Conversation, text: string): Promise<{ ok: boolean; error?: string }> {
+  const data = getData();
+  const account = await data.channels.get(tenantId, "email");
+  if (account.status !== "connected") return { ok: false, error: "channel_not_connected" };
+  const sec = await data.secrets.get<EmailChannelSecrets>(tenantId, "channel", "email");
+  if (!sec?.apiKey || !sec.address) return { ok: false, error: "missing_token" };
+  const t = (conv.state?.emailThread ?? null) as Partial<EmailThread> | null;
+  const thread = t ? { subject: String(t.subject ?? ""), messageId: String(t.messageId ?? ""), references: String(t.references ?? "") } : null;
+  const brand = await data.brand.get(tenantId);
+  return sendEmailReply({ apiKey: sec.apiKey, from: sec.address, fromName: brand.displayName, to: conv.externalId, text, thread });
+}
+
 export async function sendToCustomer(tenantId: string, conv: Conversation, text: string): Promise<{ ok: boolean; error?: string }> {
   try {
     if (conv.channel === "simulator") return { ok: true };
+    if (conv.channel === "email") return await sendEmail(tenantId, conv, text);
     if (conv.channel === "telegram") return await sendTelegram(tenantId, conv, text);
     if (conv.channel === "manychat") return await sendManychat(tenantId, conv, text);
     const ch = conv.channel as MetaCh;

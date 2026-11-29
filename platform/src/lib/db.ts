@@ -239,6 +239,15 @@ export function runMigrations(db: DatabaseSync): void {
       );
       CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);
     `)],
+    ["sales_leads", () => db.exec(`
+      CREATE TABLE IF NOT EXISTS sales_leads (
+        id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        name TEXT NOT NULL, company TEXT NOT NULL DEFAULT '', email TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
+        company_size TEXT NOT NULL DEFAULT '', plan TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '',
+        locale TEXT NOT NULL DEFAULT 'es', status TEXT NOT NULL DEFAULT 'new'
+      );
+      CREATE INDEX IF NOT EXISTS idx_sales_leads_created ON sales_leads(created_at);
+    `)],
     ["dashboard_prefs", () => db.exec(`
       CREATE TABLE IF NOT EXISTS dashboard_prefs (
         tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, cards TEXT NOT NULL DEFAULT '[]',

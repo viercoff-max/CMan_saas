@@ -9,23 +9,25 @@ import { billingDict } from "@/app/(app)/billing/dict";
 import { LegalDocView } from "@/app/(marketing)/_components/LegalDocView";
 
 describe("channel availability (single source)", () => {
-  it("MVP: Telegram is live, WhatsApp is beta (own Meta app), Instagram, Messenger and e-mail are coming soon", () => {
-    expect(availableChannels()).toEqual(["telegram", "whatsapp"]);
-    expect(CHANNEL_AVAILABILITY.whatsapp).toBe("beta");
-    expect(comingSoonChannels()).toEqual(["instagram", "messenger", "email"]);
-    expect(listNames(comingSoonChannels(), "es")).toBe("Instagram, Messenger y Correo");
-    expect(listNames(comingSoonChannels(), "en")).toBe("Instagram, Messenger and Email");
+  it("Telegram is live; WhatsApp, Instagram, Messenger and e-mail are beta (own accounts); TikTok is coming soon", () => {
+    expect(availableChannels()).toEqual(["telegram", "whatsapp", "instagram", "messenger", "email"]);
+    for (const c of ["whatsapp", "instagram", "messenger", "email"] as const) expect(CHANNEL_AVAILABILITY[c]).toBe("beta");
+    expect(comingSoonChannels()).toEqual(["tiktok"]);
+    expect(listNames(["instagram", "messenger", "email"], "es")).toBe("Instagram, Messenger y Correo");
+    expect(listNames(["instagram", "messenger", "email"], "en")).toBe("Instagram, Messenger and Email");
   });
   it("the public landing and the billing copy say the same thing", () => {
     expect(landing.es.channels).toEqual(channelChips("es"));
-    for (const ch of landing.es.channels) expect(ch.state).toBe(ch.name === "Telegram" ? "Disponible" : ch.name === "WhatsApp" ? "Beta" : "Próximamente");
-    // The landing lead names live channels as live and the rest as "pronto", from the same source.
-    expect(landing.es.lead).toContain("en Telegram y WhatsApp (y pronto en Instagram, Messenger y correo)");
-    expect(landing.en.lead).toContain("on Telegram and WhatsApp (Instagram, Messenger and email soon)");
+    for (const ch of landing.es.channels) expect(ch.state).toBe(ch.name === "Telegram" ? "Disponible" : ch.name === "TikTok" ? "Próximamente" : "Beta");
+    // The landing lead names usable channels as usable and the rest as "pronto", from the same source.
+    expect(landing.es.lead).toContain("en Telegram, WhatsApp, Instagram, Messenger y correo (y pronto en TikTok)");
+    expect(landing.en.lead).toContain("on Telegram, WhatsApp, Instagram, Messenger and email (TikTok soon)");
+    // The inbox and timeline examples never show an announced-only channel.
+    for (const ex of [...landing.es.inbox.rows, ...landing.es.day.pins, ...landing.en.inbox.rows, ...landing.en.day.pins]) expect(CHANNEL_AVAILABILITY[ex.ch], ex.ch).not.toBe("soon");
     // Plan copy talks about chat channels (e-mail is a separate support channel).
     for (const c of CHAT_CHANNELS) if (CHANNEL_AVAILABILITY[c] === "soon") expect(billingDict.es["plan.pro.f1"]).toContain(CHANNEL_NAMES[c]);
     expect(billingDict.es["plan.pro.f1"]).toMatch(/próximamente/);
-    expect(billingDict.es["plan.pro.f1"]).toContain("WhatsApp (beta)");
+    expect(billingDict.es["plan.pro.f1"]).toContain("(beta)");
   });
 });
 

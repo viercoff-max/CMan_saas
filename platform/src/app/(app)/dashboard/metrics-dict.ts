@@ -2,7 +2,7 @@ import type { Dict } from "@/lib/i18n-shared";
 
 export const metricsDict: Dict = {
   es: {
-    "p.telegram": "Telegram", "p.whatsapp": "WhatsApp", "p.instagram": "Instagram", "p.messenger": "Messenger", "p.manychat": "ManyChat", "p.simulator": "Simulador",
+    "p.telegram": "Telegram", "p.whatsapp": "WhatsApp", "p.instagram": "Instagram", "p.messenger": "Messenger", "p.email": "Correo", "p.manychat": "ManyChat", "p.simulator": "Simulador",
     "m.title": "Métricas", "m.customize": "Personalizar", "m.period": "Periodo",
     "m.p.today": "Hoy", "m.p.7d": "7 días", "m.p.30d": "30 días",
     "m.empty": "Elige qué métricas ver con «Personalizar».", "m.capped": "Hay mucha actividad: las cifras cuentan los mensajes más recientes del periodo.",
@@ -29,7 +29,7 @@ export const metricsDict: Dict = {
     "cz.up": "Subir", "cz.down": "Bajar", "cz.save": "Guardar", "cz.saving": "Guardando...", "cz.reset": "Volver a las de siempre", "cz.cancel": "Cancelar", "cz.failed": "No se pudo guardar.",
   },
   en: {
-    "p.telegram": "Telegram", "p.whatsapp": "WhatsApp", "p.instagram": "Instagram", "p.messenger": "Messenger", "p.manychat": "ManyChat", "p.simulator": "Simulator",
+    "p.telegram": "Telegram", "p.whatsapp": "WhatsApp", "p.instagram": "Instagram", "p.messenger": "Messenger", "p.email": "Email", "p.manychat": "ManyChat", "p.simulator": "Simulator",
     "m.title": "Metrics", "m.customize": "Customize", "m.period": "Period",
     "m.p.today": "Today", "m.p.7d": "7 days", "m.p.30d": "30 days",
     "m.empty": "Pick which metrics to see with \"Customize\".", "m.capped": "Lots of activity: the figures count the most recent messages of the period.",

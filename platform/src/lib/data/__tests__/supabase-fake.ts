@@ -23,7 +23,7 @@ let lastMs = 0;
 const now = () => { lastMs = Math.max(Date.now(), lastMs + 1); return new Date(lastMs).toISOString(); };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_COLS = new Set(["tenant_id", "conversation_id", "source_id", "file_source_id", "user_id"]);
-const UUID_ID_TABLES = new Set(["tenants", "sources", "chunks", "conversations", "messages", "audit_log"]);
+const UUID_ID_TABLES = new Set(["tenants", "sources", "chunks", "conversations", "messages", "audit_log", "sales_leads"]);
 
 interface Unique { name: string; cols: string[]; where?: (r: Row) => boolean }
 interface Spec { unique: Unique[]; defaults: () => Row; tenant: boolean; nullableTenant?: boolean; refs?: { cols: [string, string]; table: string; to: [string, string] }[] }
@@ -36,6 +36,7 @@ export const SCHEMA: Record<string, Spec> = {
   tenants: { tenant: false, unique: [pk("tenants", ["id"]), uq("tenants", ["slug"])], defaults: () => ({ id: randomUUID(), plan: "free", status: "active", ai_monthly_token_cap: 300000, created_at: now() }) },
   tenant_members: { tenant: true, unique: [pk("tenant_members", ["tenant_id", "user_id"])], defaults: () => ({ created_at: now() }) },
   platform_admins: { tenant: false, unique: [pk("platform_admins", ["user_id"])], defaults: () => ({ created_at: now() }) },
+  sales_leads: { tenant: false, unique: [pk("sales_leads", ["id"])], defaults: () => { const t = now(); return { id: randomUUID(), created_at: t, updated_at: t, company: "", phone: "", company_size: "", plan: "", message: "", locale: "es", status: "new" }; } },
   brand_settings: { tenant: true, unique: [pk("brand_settings", ["tenant_id"])], defaults: () => ({ display_name: "", logo_path: null, primary_color: "#0F766E", accent_color: "#14181F", menu_bg_color: "#F6F7F9", heading_font: "system", updated_at: now() }) },
   agent_settings: { tenant: true, unique: [pk("agent_settings", ["tenant_id"])], defaults: () => ({ agent_name: "Asistente", tone_level: 3, language_default: "es", language_alt: "en", greeting: "", fallback_message: "", handoff_email: "", business_hours: {}, cross_sell_level: 1, bot_enabled: true, tone_saved_at: null, updated_at: now() }) },
   sources: { tenant: true, unique: [pk("sources", ["id"]), uq("sources", ["tenant_id", "id"])], defaults: () => ({ id: randomUUID(), url: null, storage_path: null, status: "pending", error: null, content_text: null, last_synced_at: null, created_at: now() }) },

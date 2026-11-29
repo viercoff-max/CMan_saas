@@ -221,22 +221,22 @@ describe("public site", () => {
   it("'/' shows the landing with both CTAs to anonymous visitors, noindex", async () => {
     const page = html(await LandingPage());
     expect(page).toContain('href="/signup"');
-    expect(page).toContain('href="/precios"'); // no sales contact configured yet: the second action is the plans page
+    expect(page).toContain('href="/contacto"'); // "Hablar con ventas" opens the contact form
     expect(page).not.toContain("mailto:");
     expect(page).toContain("Crear cuenta");
     expect(page).toContain("Tu soporte contesta");
     expect(page).toContain("Telegram");
     expect(page).toContain("Correo");
     expect(page).toContain("Próximamente");
-    // The inbox and timeline examples only show channels that work today.
-    expect(page).not.toMatch(/ch_(instagram|messenger|email)[^"]*"[^>]*>[IM@]<\/span><div class="min-w-0"/);
+    expect(page).toContain("TikTok");
     expect(page).not.toMatch(/\$\s?\d/); // still no prices
     expect((await landingMeta()).robots).toMatchObject({ index: false, follow: false });
   });
 
-  it("pricing has no prices and no checkout", async () => {
+  it("pricing has no prices and no checkout: each plan leads to a sales agent", async () => {
     const page = html(await PricingPage());
-    expect(page.match(/Precio por definir/g)).toHaveLength(3);
+    expect(page.match(/Contactar con un agente de ventas/g)).toHaveLength(3);
+    for (const id of ["free", "pro", "business"]) expect(page).toContain(`href="/contacto?plan=${id}"`);
     for (const plan of ["Gratis", "Pro", "Negocio"]) expect(page).toContain(plan);
     expect(page).not.toMatch(/\$\s?\d/);
   });

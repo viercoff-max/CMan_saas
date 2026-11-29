@@ -473,8 +473,34 @@ export interface RetentionRepo {
   metaDeletionReceived(code: string): Promise<boolean>;
 }
 
+// ---------------- sales contact requests (platform-level) ----------------
+export type LeadCompanySize = "" | "small" | "mid" | "large";
+export type LeadPlan = "" | "free" | "pro" | "business";
+export type LeadStatus = "new" | "contacted" | "closed";
+export interface SalesLeadInput {
+  name: string; company: string; email: string; phone: string; companySize: LeadCompanySize; plan: LeadPlan; message: string; locale: "es" | "en";
+}
+export interface SalesLead extends SalesLeadInput { id: string; status: LeadStatus; createdAt: string; updatedAt: string }
+/**
+ * PLATFORM-level by design (no tenant): requests from the public "contact sales" form. `create` is called by the
+ * public server action (rate-limited); every other method only by the platform console after
+ * `platformAdmins.isPlatformAdmin(userId)`. Personal data: never logged; deleted by the retention job (purgeBefore).
+ */
+export interface SalesLeadsRepo {
+  /** Validates like the CHECK constraints of public.sales_leads; throws DataValidationError. */
+  create(input: SalesLeadInput): Promise<SalesLead>;
+  /** Newest first, max 200. */
+  list(q?: { status?: LeadStatus; limit?: number }): Promise<SalesLead[]>;
+  setStatus(id: string, status: LeadStatus): Promise<boolean>;
+  delete(id: string): Promise<boolean>;
+  countNew(): Promise<number>;
+  /** Deletes requests created before `cutoffIso`; returns how many. */
+  purgeBefore(cutoffIso: string): Promise<number>;
+}
+
 export interface DataStore {
   readonly backend: DataBackend;
+  salesLeads: SalesLeadsRepo;
   tenants: TenantsRepo;
   platformAdmins: PlatformAdminsRepo;
   platform: PlatformRepo;

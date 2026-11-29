@@ -5,14 +5,14 @@
 import { getData } from "../data";
 import { DataValidationError } from "../data/errors";
 import {
-  LEGAL_HOLD_LIFT_REASONS, type LegalHoldRow, type Member, type PlatformAdminRow, type PlatformAuditRow, type PlatformStats, type TenantInfo,
-  type TenantOverview, type TenantPlan,
+  AUDIT_GLOBAL_TENANT, LEGAL_HOLD_LIFT_REASONS, type LeadStatus, type LegalHoldRow, type Member, type PlatformAdminRow, type PlatformAuditRow,
+  type PlatformStats, type SalesLead, type TenantInfo, type TenantOverview, type TenantPlan,
 } from "../data/types";
 import { hashKey, hit } from "../security/rate-limit";
 import { platformDailyCap } from "../engine/spend";
 import { deleteDemoBusiness } from "../demo/business";
-import { legalHoldMaskDays, outboxRetentionDays, retentionDays } from "../retention";
-import { SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS } from "../data/rules";
+import { legalHoldMaskDays, outboxRetentionDays, retentionDays, salesLeadRetentionDays } from "../retention";
+import { isLeadStatus, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS } from "../data/rules";
 import { selectProvider, type Provider } from "../engine/llm";
 import { aiPercent, parsePlatformQuery, recordPlatformView, requirePlatformAdmin, type PlatformAdmin } from "./admin";
 
@@ -355,4 +355,35 @@ export async function liftLegalHold(tenantId: string, conversationId: string, re
   } catch {
     return { ok: false, error: "failed" };
   }
+}
+
+// ---------------------------------------------------------------- sales contact requests (/contacto)
+// The platform's OWN prospects (people who asked to talk to sales), not a business's customers: the console may show
+// their contact data to platform admins. Status changes and deletions are audited with codes only (never the data).
+export interface SalesView { admin: PlatformAdmin; leads: SalesLead[]; newCount: number; retentionDays: number }
+
+export async function loadSales(status?: string): Promise<SalesView> {
+  const admin = await requirePlatformAdmin();
+  const data = getData();
+  const leads = await data.salesLeads.list(isLeadStatus(status) ? { status } : {});
+  return { admin, leads, newCount: await data.salesLeads.countNew(), retentionDays: salesLeadRetentionDays() };
+}
+
+export async function setLeadStatus(id: string, status: string): Promise<ActionResult> {
+  const admin = await guard();
+  if (!admin) return { ok: false, error: "rate_limited" };
+  if (!isLeadStatus(status)) return { ok: false, error: "invalid" };
+  const ok = await getData().salesLeads.setStatus(id, status as LeadStatus).catch(() => false);
+  if (!ok) return { ok: false, error: "not_found" };
+  await getData().audit.log(AUDIT_GLOBAL_TENANT, admin.userId, "platform.lead.status", status).catch(() => undefined);
+  return { ok: true };
+}
+
+export async function deleteLead(id: string): Promise<ActionResult> {
+  const admin = await guard();
+  if (!admin) return { ok: false, error: "rate_limited" };
+  const ok = await getData().salesLeads.delete(id).catch(() => false);
+  if (!ok) return { ok: false, error: "not_found" };
+  await getData().audit.log(AUDIT_GLOBAL_TENANT, admin.userId, "platform.lead.deleted", "").catch(() => undefined);
+  return { ok: true };
 }

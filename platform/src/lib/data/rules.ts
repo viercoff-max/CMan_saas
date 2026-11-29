@@ -23,6 +23,28 @@ export function withCurrentDefaults<T extends BrandLook>(b: T): T {
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 const FONT = /^[A-Za-z0-9 ]{1,60}$/;
 
+/** Same rules as the CHECK constraints of public.sales_leads. Returns the trimmed input. */
+export const LEAD_SIZES = ["", "small", "mid", "large"] as const;
+export const LEAD_PLANS = ["", "free", "pro", "business"] as const;
+export const LEAD_STATUSES = ["new", "contacted", "closed"] as const;
+export function validateSalesLead(i: import("./types").SalesLeadInput): import("./types").SalesLeadInput {
+  const t = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const o = {
+    name: t(i.name), company: t(i.company), email: t(i.email).toLowerCase(), phone: t(i.phone), message: t(i.message),
+    companySize: i.companySize, plan: i.plan, locale: i.locale,
+  };
+  if (o.name.length < 1 || o.name.length > 120) throw new DataValidationError("name");
+  if (o.company.length > 160) throw new DataValidationError("company");
+  if (o.email.length < 3 || o.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(o.email)) throw new DataValidationError("email");
+  if (o.phone.length > 40) throw new DataValidationError("phone");
+  if (o.message.length > 2000) throw new DataValidationError("message");
+  if (!(LEAD_SIZES as readonly string[]).includes(o.companySize)) throw new DataValidationError("companySize");
+  if (!(LEAD_PLANS as readonly string[]).includes(o.plan)) throw new DataValidationError("plan");
+  if (o.locale !== "es" && o.locale !== "en") throw new DataValidationError("locale");
+  return o;
+}
+export const isLeadStatus = (v: unknown): v is (typeof LEAD_STATUSES)[number] => typeof v === "string" && (LEAD_STATUSES as readonly string[]).includes(v);
+
 /** Same rules as the CHECK constraints of public.brand_settings. */
 export function validateBrand(b: Omit<BrandSettings, "tenantId" | "updatedAt">): void {
   if (typeof b.displayName !== "string" || b.displayName.length > 120) throw new DataValidationError("displayName");

@@ -260,6 +260,53 @@ export function defineDataStoreContract(t: ContractTarget): void {
       });
     });
 
+    describe("e-mail channel and webhook routing", () => {
+      it("one support address belongs to one tenant; webhook ids route only to the e-mail row of that tenant", async () => {
+        const a = await newTenant("ema"), b = await newTenant("emb"); const addr = `soporte-${randomUUID().slice(0, 8)}@example.test`;
+        await data.channels.save(a, "email", { status: "connected", publicInfo: { externalId: addr } });
+        await expect(data.channels.save(b, "email", { status: "connected", publicInfo: { externalId: addr } })).rejects.toBeInstanceOf(DataConflictError);
+        expect(await data.channels.findTenantByExternalId("email", addr)).toBe(a);
+        const hook = (await data.channels.get(a, "email")).webhookId!;
+        expect(await data.channels.findByWebhookId("email", hook)).toEqual({ tenantId: a, channel: "email" });
+        expect(await data.channels.findByWebhookId("instagram", hook)).toBeNull(); // another channel's route never matches
+        expect((await data.channels.get(b, "email")).status).toBe("disconnected");
+        const conv = await data.conversations.getOrCreate(a, "email", "cliente@example.test", "Cliente");
+        expect(conv.channel).toBe("email");
+        expect(await data.conversations.get(b, conv.id)).toBeNull(); // B never sees A's e-mail conversation
+      });
+    });
+
+    describe("sales contact requests (platform-level)", () => {
+      const lead = (over: Record<string, unknown> = {}) => ({
+        name: " Ana Pérez ", company: "Ferretería Norte", email: "ANA@Example.test", phone: "+52 55 1234 5678",
+        companySize: "mid" as const, plan: "pro" as const, message: "Queremos atender WhatsApp y correo.", locale: "es" as const, ...over,
+      });
+      it("creates, lists newest first, changes status, counts new ones, deletes and purges by date", async () => {
+        const first = await data.salesLeads.create(lead());
+        expect(first).toMatchObject({ name: "Ana Pérez", email: "ana@example.test", status: "new", companySize: "mid", plan: "pro", locale: "es" });
+        const second = await data.salesLeads.create(lead({ name: "Beto", email: "beto@example.test", companySize: "", plan: "" }));
+        const ids = (await data.salesLeads.list()).map((l) => l.id);
+        expect(ids.indexOf(second.id)).toBeLessThan(ids.indexOf(first.id));
+        const before = await data.salesLeads.countNew();
+        expect(await data.salesLeads.setStatus(first.id, "contacted")).toBe(true);
+        expect(await data.salesLeads.countNew()).toBe(before - 1);
+        expect((await data.salesLeads.list({ status: "contacted" })).some((l) => l.id === first.id)).toBe(true);
+        expect(await data.salesLeads.setStatus(first.id, "lost" as never)).toBe(false);
+        expect(await data.salesLeads.delete(second.id)).toBe(true);
+        expect(await data.salesLeads.delete(second.id)).toBe(false);
+        expect(await data.salesLeads.purgeBefore("2000-01-01T00:00:00.000Z")).toBe(0);
+        expect(await data.salesLeads.purgeBefore(new Date(Date.now() + 60_000).toISOString())).toBeGreaterThanOrEqual(1);
+        expect((await data.salesLeads.list()).some((l) => l.id === first.id)).toBe(false);
+      });
+      it("validates like the CHECK constraints", async () => {
+        await expect(data.salesLeads.create(lead({ name: "" }))).rejects.toBeInstanceOf(DataValidationError);
+        await expect(data.salesLeads.create(lead({ email: "no-es-correo" }))).rejects.toBeInstanceOf(DataValidationError);
+        await expect(data.salesLeads.create(lead({ message: "x".repeat(2001) }))).rejects.toBeInstanceOf(DataValidationError);
+        await expect(data.salesLeads.create(lead({ companySize: "huge" }))).rejects.toBeInstanceOf(DataValidationError);
+        await expect(data.salesLeads.create(lead({ plan: "gold" }))).rejects.toBeInstanceOf(DataValidationError);
+      });
+    });
+
     describe("channel webhook routing ids (Telegram)", () => {
       it("one stable public id per channel row; findByWebhookId routes connected accounts only", async () => {
         const a = await newTenant("wha"), b = await newTenant("whb");

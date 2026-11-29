@@ -1,4 +1,4 @@
-// Plans without prices ("Precio por definir"). No checkout: the only action is creating an account.
+// Plans without public prices: each plan is quoted by a sales agent (/contacto). No checkout on this site.
 import type { Metadata } from "next";
 import { getLocale } from "@/lib/i18n";
 import { Card, LinkButton } from "@/components/ui";
@@ -22,7 +22,7 @@ export default async function PricingPage() {
             <Card className="flex h-full flex-col">
               <h2 className="text-xl font-semibold text-ink">{p.name}</h2>
               <p className="mt-1 text-sm text-muted">{p.for}</p>
-              <p className="mt-4 text-lg font-semibold text-ink">{c.priceTbd}</p>
+              <div className="mt-4"><LinkButton href={`/contacto?plan=${p.id}`}>{c.salesCta}</LinkButton></div>
               <ul className="mt-4 flex-1 space-y-2 text-sm text-ink">
                 {p.items.map((i) => (
                   <li key={i} className="flex gap-2"><span aria-hidden="true" className="text-brand">✓</span>{i}</li>

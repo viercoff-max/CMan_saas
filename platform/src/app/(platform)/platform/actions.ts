@@ -4,7 +4,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import {
-  changePlan, deleteDemoTenant, liftLegalHold, reactivateTenant, setAiCap, suspendTenant, type ActionResult,
+  changePlan, deleteDemoTenant, deleteLead, liftLegalHold, reactivateTenant, setAiCap, setLeadStatus, suspendTenant, type ActionResult,
 } from "@/lib/platform/console";
 
 const id = z.string().min(1).max(80);
@@ -51,4 +51,16 @@ export async function liftHoldAction(input: unknown): Promise<ActionResult> {
   const p = z.object({ tenantId: id, conversationId: id, reason: z.string().max(40) }).safeParse(input);
   if (!p.success) return bad;
   return done(await liftLegalHold(p.data.tenantId, p.data.conversationId, p.data.reason), p.data.tenantId);
+}
+
+export async function leadStatusAction(input: unknown): Promise<ActionResult> {
+  const p = z.object({ id: z.string().min(1).max(80), status: z.string().max(20) }).safeParse(input);
+  if (!p.success) return bad;
+  return done(await setLeadStatus(p.data.id, p.data.status));
+}
+
+export async function deleteLeadAction(input: unknown): Promise<ActionResult> {
+  const p = z.object({ id: z.string().min(1).max(80) }).safeParse(input);
+  if (!p.success) return bad;
+  return done(await deleteLead(p.data.id));
 }

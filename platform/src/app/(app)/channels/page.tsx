@@ -5,8 +5,10 @@ import type { TelegramChannelSecrets } from "@/lib/channels/telegram-secret";
 import { whatsappWebhookUrl, type WhatsAppChannelSecrets } from "@/lib/channels/whatsapp-own";
 import { PLATFORM_BRAND } from "@/lib/platform/brand";
 import { manychatEndpointUrl, type ManychatSecrets } from "@/lib/channels/manychat";
-import { isChannelAvailable, whatsappPlatformReady } from "@/lib/platform/channels";
-import { ChannelsClient, type AccountView, type ManychatView, type TelegramView, type WhatsAppView } from "./ChannelsClient";
+import { isChannelAvailable, metaPlatformReady, whatsappPlatformReady } from "@/lib/platform/channels";
+import { ownMetaWebhookUrl, type OwnMetaChannel, type OwnMetaSecrets } from "@/lib/channels/meta-own";
+import { emailWebhookUrl } from "@/lib/channels/email";
+import { ChannelsClient, type AccountView, type EmailView, type ManychatView, type MetaOwnView, type TelegramView, type WhatsAppView } from "./ChannelsClient";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +63,32 @@ export default async function ChannelsPage() {
     requestToken: mcSecrets?.requestToken ?? "",
   };
 
+  // Instagram / Messenger (beta): the business's own Meta app (or the platform app when configured), like WhatsApp.
+  const meta = {} as Record<OwnMetaChannel, MetaOwnView>;
+  for (const ch of ["instagram", "messenger"] as const) {
+    const a = await data.channels.get(s.tenantId, ch);
+    const on = a.status === "connected";
+    const own = on && a.publicInfo.mode === "own_app";
+    const sec = own && canEdit ? await data.secrets.get<OwnMetaSecrets>(s.tenantId, "channel", ch) : null;
+    meta[ch] = {
+      channel: ch, status: a.status, canEdit, platformReady: metaPlatformReady(),
+      name: on ? String(a.publicInfo.displayName ?? a.publicInfo.externalId ?? "") : "",
+      mode: own ? "own_app" : on ? "platform" : "none",
+      webhook: a.publicInfo.webhook === "ok" ? "ok" : "pending",
+      webhookUrl: canEdit ? ownMetaWebhookUrl(process.env.PUBLIC_URL, ch, a.webhookId) : "",
+      verifyToken: sec?.verifyToken ?? "",
+    };
+  }
+
+  // E-mail (beta): the business's own Resend account. Only the address and the webhook URL reach the browser.
+  const em = await data.channels.get(s.tenantId, "email");
+  const emOn = em.status === "connected";
+  const email: EmailView = {
+    status: em.status, canEdit, address: emOn ? String(em.publicInfo.externalId ?? "") : "",
+    webhook: em.publicInfo.webhook === "ok" ? "ok" : "pending", secretSet: em.publicInfo.secret === "set",
+    webhookUrl: emOn && canEdit ? emailWebhookUrl(process.env.PUBLIC_URL, em.webhookId) : "",
+  };
+
   // The platform's Meta webhook URL and META_VERIFY_TOKEN are platform config: never rendered to tenants (L7).
-  return <ChannelsClient telegram={telegram} accounts={accounts} whatsapp={whatsapp} manychat={manychat} />;
+  return <ChannelsClient telegram={telegram} accounts={accounts} whatsapp={whatsapp} manychat={manychat} meta={meta} email={email} />;
 }

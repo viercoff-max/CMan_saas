@@ -8,6 +8,7 @@ import { consoleDict } from "@/lib/platform/console-dict";
 const TABS = [
   { href: "/platform", key: "nav.overview", exact: true },
   { href: "/platform/tenants", key: "nav.tenants" },
+  { href: "/platform/sales", key: "nav.sales" },
   { href: "/platform/compliance", key: "nav.compliance" },
   { href: "/platform/audit", key: "nav.audit" },
   { href: "/platform/settings", key: "nav.settings" },

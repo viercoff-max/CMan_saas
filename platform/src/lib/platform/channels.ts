@@ -1,28 +1,30 @@
 // Channel availability: ONE source of truth for the public site, "Plan y uso" and /channels (REVIEW-qa-2 P1-4).
-// MVP: Telegram is the only live channel. The Meta channels stay "coming soon" (no connect forms) until the Meta app is
-// reviewed and live. Flip a value here to open a channel everywhere at once.
+// Telegram is live. WhatsApp, Instagram, Messenger and e-mail are "beta": each business connects its OWN account
+// (its own Meta app / its own Resend account) from /channels. TikTok is announced only. Flip a value here to change
+// a channel everywhere at once.
 import type { Locale } from "../i18n-shared";
 
-export type PublicChannel = "telegram" | "whatsapp" | "instagram" | "messenger" | "email";
+export type PublicChannel = "telegram" | "whatsapp" | "instagram" | "messenger" | "email" | "tiktok";
 /** "beta" = usable today (connect form in /channels) but still being polished. */
 export type ChannelAvailability = "available" | "beta" | "soon";
 
 export const CHANNEL_AVAILABILITY: Readonly<Record<PublicChannel, ChannelAvailability>> = {
   telegram: "available",
   whatsapp: "beta", // manual connection with the business's own Meta app (lib/channels/whatsapp-own)
-  instagram: "soon",
-  messenger: "soon",
-  email: "soon", // support by e-mail: needs the outbound mail provider (Resend SMTP) first
+  instagram: "beta", // the business's own Meta app (lib/channels/meta-own), or the platform app when configured
+  messenger: "beta", // idem (Facebook Page)
+  email: "beta", // the business's own Resend account: inbound webhook + replies from its support address
+  tiktok: "soon", // TikTok Business Messaging: not built yet
 };
 
-export const CHANNEL_ORDER: readonly PublicChannel[] = ["telegram", "whatsapp", "instagram", "messenger", "email"];
+export const CHANNEL_ORDER: readonly PublicChannel[] = ["telegram", "whatsapp", "instagram", "messenger", "email", "tiktok"];
 export const CHANNEL_NAMES: Readonly<Record<PublicChannel, string>> = {
-  telegram: "Telegram", whatsapp: "WhatsApp", instagram: "Instagram", messenger: "Messenger", email: "Correo",
+  telegram: "Telegram", whatsapp: "WhatsApp", instagram: "Instagram", messenger: "Messenger", email: "Correo", tiktok: "TikTok",
 };
 /** Display name in a language (only "email" is translated; the rest are brand names). */
 export const channelName = (c: PublicChannel, locale: Locale): string => (c === "email" && locale === "en" ? "Email" : CHANNEL_NAMES[c]);
 /** Chat channels (the ones a plan's channel allowance talks about); e-mail is a separate support channel. */
-export const CHAT_CHANNELS: readonly PublicChannel[] = ["telegram", "whatsapp", "instagram", "messenger"];
+export const CHAT_CHANNELS: readonly PublicChannel[] = ["telegram", "whatsapp", "instagram", "messenger", "tiktok"];
 
 export const isChannelAvailable = (c: PublicChannel) => CHANNEL_AVAILABILITY[c] !== "soon";
 export const availableChannels = () => CHANNEL_ORDER.filter(isChannelAvailable);
@@ -53,3 +55,5 @@ export function channelChips(locale: Locale): { id: PublicChannel; name: string;
 export function whatsappPlatformReady(env: Record<string, string | undefined> = process.env): boolean {
   return !!env.META_APP_SECRET?.trim() && !!env.META_VERIFY_TOKEN?.trim();
 }
+/** Same check for Instagram / Messenger: without the platform app, a business must use its own Meta app. */
+export const metaPlatformReady = whatsappPlatformReady;

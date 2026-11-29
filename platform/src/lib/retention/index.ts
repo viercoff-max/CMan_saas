@@ -24,10 +24,12 @@ export const retentionDays = () => intEnv("RETENTION_DAYS", 90, 30);
 export const legalHoldMaskDays = () => intEnv("LEGAL_HOLD_MASK_DAYS", 365, 30);
 /** Handoff e-mail files in the outbox. */
 export const outboxRetentionDays = () => intEnv("OUTBOX_RETENTION_DAYS", 30, 1);
+/** Sales contact requests from the public site (name, e-mail, phone). Default 365 days. */
+export const salesLeadRetentionDays = () => intEnv("SALES_LEAD_RETENTION_DAYS", 365, 30);
 
 export type PurgeResult = {
   tenants: number; messagesDeleted: number; conversationsDeleted: number; messagesMasked: number;
-  outboxFilesDeleted: number; securityRowsDeleted: number; retentionDays: number;
+  outboxFilesDeleted: number; securityRowsDeleted: number; retentionDays: number; salesLeadsDeleted: number;
 };
 
 /**
@@ -41,7 +43,7 @@ export async function purgeOldData(tenantId?: string, now: Date = new Date()): P
   const days = retentionDays();
   const cutoff = new Date(now.getTime() - days * DAY_MS).toISOString();
   const maskCutoff = new Date(now.getTime() - legalHoldMaskDays() * DAY_MS).toISOString();
-  const res: PurgeResult = { tenants: 0, messagesDeleted: 0, conversationsDeleted: 0, messagesMasked: 0, outboxFilesDeleted: 0, securityRowsDeleted: 0, retentionDays: days };
+  const res: PurgeResult = { tenants: 0, messagesDeleted: 0, conversationsDeleted: 0, messagesMasked: 0, outboxFilesDeleted: 0, securityRowsDeleted: 0, retentionDays: days, salesLeadsDeleted: 0 };
 
   const tenants = tenantId ? [tenantId] : await data.retention.tenantIds();
   for (const t of tenants) {
@@ -62,6 +64,8 @@ export async function purgeOldData(tenantId?: string, now: Date = new Date()): P
     // Local: every outbox folder (all tenants share it); Supabase: each tenant's "outbox/" in the tenant-files bucket.
     res.outboxFilesDeleted += await purgeOutboxBefore(tenants, now.getTime() - outboxRetentionDays() * DAY_MS);
     res.securityRowsDeleted = await purgeSecurityRows(now.getTime());
+    res.salesLeadsDeleted = await data.salesLeads.purgeBefore(new Date(now.getTime() - salesLeadRetentionDays() * DAY_MS).toISOString())
+      .catch(() => { console.error("[retention] sales leads cleanup failed"); return 0; });
   }
   return res;
 }

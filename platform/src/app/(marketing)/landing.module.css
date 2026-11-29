@@ -72,6 +72,7 @@
 .ch_instagram { background: #b02e77; }
 .ch_messenger { background: #2f5fe0; }
 .ch_email { background: var(--ink); font-family: var(--font-body), sans-serif; }
+.ch_tiktok { background: #111; }
 .conv { display: flex; flex-direction: column; }
 .convHead { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.75rem 1.1rem; border-bottom: 1.5px solid var(--line); }
 .convHead b { font-size: 0.9rem; }

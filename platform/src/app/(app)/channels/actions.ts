@@ -10,7 +10,9 @@ import {
 } from "@/lib/channels/telegram";
 import { newTelegramWebhookSecret, type TelegramChannelSecrets } from "@/lib/channels/telegram-secret";
 import { APP_SECRET_SHAPE, newWhatsAppVerifyToken, type WhatsAppChannelSecrets } from "@/lib/channels/whatsapp-own";
-import { whatsappPlatformReady } from "@/lib/platform/channels";
+import { metaPlatformReady, whatsappPlatformReady } from "@/lib/platform/channels";
+import type { OwnMetaSecrets } from "@/lib/channels/meta-own";
+import { domainOf, isEmailAddress, isResendApiKey, isSigningSecret, testResendAccount, type EmailChannelSecrets } from "@/lib/channels/email";
 import { isManychatApiKey, manychatGetInfo, newManychatRequestToken, type ManychatSecrets } from "@/lib/channels/manychat";
 
 const id = z.string().trim().min(3).max(64).regex(/^[A-Za-z0-9_.-]+$/);
@@ -19,8 +21,9 @@ const token = z.string().trim().min(10).max(1024);
 const Schemas = {
   // appSecret: the business's OWN Meta app (manual mode). Empty = the platform's Meta app (when configured).
   whatsapp: z.object({ externalId: id, accessToken: token, wabaId: id, appSecret: z.string().trim().max(200).optional() }),
-  instagram: z.object({ externalId: id, accessToken: token }),
-  messenger: z.object({ externalId: id, accessToken: token }),
+  // Same manual mode for Instagram / Messenger: the business's own Meta app (App Secret) when the platform app is not set.
+  instagram: z.object({ externalId: id, accessToken: token, appSecret: z.string().trim().max(200).optional() }),
+  messenger: z.object({ externalId: id, accessToken: token, appSecret: z.string().trim().max(200).optional() }),
 } as const;
 type Ch = keyof typeof Schemas;
 const isCh = (c: string): c is Ch => c in Schemas;
@@ -38,9 +41,10 @@ export async function connectChannel(channel: string, input: unknown): Promise<C
   const p = Schemas[channel].safeParse(input);
   if (!p.success) return { ok: false, error: "invalid" };
   const d = p.data as { externalId: string; accessToken: string; wabaId?: string; appSecret?: string };
-  // WhatsApp: own-app mode when an App Secret is given; it is REQUIRED while the platform Meta app is not configured.
-  const appSecret = channel === "whatsapp" ? (d.appSecret ?? "").trim() : "";
-  if (channel === "whatsapp" && (appSecret ? !APP_SECRET_SHAPE.test(appSecret) : !whatsappPlatformReady())) return { ok: false, error: "app_secret" };
+  // Own-app mode when an App Secret is given; it is REQUIRED while the platform Meta app is not configured.
+  const appSecret = (d.appSecret ?? "").trim();
+  const platformReady = channel === "whatsapp" ? whatsappPlatformReady() : metaPlatformReady();
+  if (appSecret ? !APP_SECRET_SHAPE.test(appSecret) : !platformReady) return { ok: false, error: "app_secret" };
 
   // One Page / IG account / WhatsApp number belongs to ONE brand (webhook routing). Checked before calling Graph, and the
   // unique index uq_channel_external (db.ts) is the race-proof backstop below.
@@ -57,22 +61,20 @@ export async function connectChannel(channel: string, input: unknown): Promise<C
     return { ok: false, error: test.error };
   }
 
-  const data0 = channel === "whatsapp" && appSecret ? await data.secrets.get<WhatsAppChannelSecrets>(s.tenantId, "channel", "whatsapp") : null;
+  // Reconnecting keeps the verify token already pasted in the Meta app; a first connection gets a new one.
+  const data0 = appSecret ? await data.secrets.get<WhatsAppChannelSecrets & OwnMetaSecrets>(s.tenantId, "channel", channel) : null;
+  const own = appSecret ? { appSecret, verifyToken: data0?.verifyToken || newWhatsAppVerifyToken() } : {};
   const secrets = channel === "whatsapp"
-    ? {
-      phoneNumberId: d.externalId, accessToken: d.accessToken, wabaId: d.wabaId,
-      // Reconnecting keeps the verify token already pasted in the Meta app; a first connection gets a new one.
-      ...(appSecret ? { appSecret, verifyToken: data0?.verifyToken || newWhatsAppVerifyToken() } : {}),
-    }
+    ? { phoneNumberId: d.externalId, accessToken: d.accessToken, wabaId: d.wabaId, ...own }
     : channel === "instagram"
-      ? { igId: d.externalId, accessToken: d.accessToken, ...(test.igLogin ? { igLogin: "1" } : {}) }
-      : { pageId: d.externalId, accessToken: d.accessToken };
+      ? { igId: d.externalId, accessToken: d.accessToken, ...(test.igLogin ? { igLogin: "1" } : {}), ...own }
+      : { pageId: d.externalId, accessToken: d.accessToken, ...own };
   try {
     // Status first: a conflict (another tenant owns this account) must not leave our token stored.
     await data.channels.save(s.tenantId, channel, {
       status: "connected", publicInfo: {
         externalId: d.externalId, displayName: test.name,
-        ...(channel === "whatsapp" ? { mode: appSecret ? "own_app" : "platform", webhook: appSecret ? "pending" : "ok" } : {}),
+        mode: appSecret ? "own_app" : "platform", webhook: appSecret ? "pending" : "ok",
       },
     });
   } catch (e) {
@@ -272,6 +274,88 @@ export async function disconnectManychat(): Promise<{ ok: boolean }> {
   await data.secrets.clear(s.tenantId, "channel", "manychat");
   await data.channels.save(s.tenantId, "manychat", { status: "disconnected", publicInfo: {} });
   await data.audit.log(s.tenantId, s.userId, "channel.disconnect", "manychat");
+  revalidatePath("/channels");
+  return { ok: true };
+}
+
+// ---------------- E-mail (the business's own Resend account) ----------------
+// Connect order: test the key (and the address's domain when the key may list domains) -> channels.save(connected)
+// [conflict = another brand uses this support address] -> secrets.set({ apiKey, address, signingSecret }). The
+// business then points a Resend "email.received" webhook at the URL shown in /channels. Nothing secret is logged.
+export type EmailConnectResult =
+  | { ok: true; address: string; domainChecked: boolean }
+  | { ok: false; error: "invalid" | "auth" | "token" | "domain" | "secret" | "network" | "rate" | "in_use" | "unknown" };
+
+const EmailInput = z.object({ apiKey: z.string().trim().max(300), address: z.string().trim().max(254), signingSecret: z.string().trim().max(300).optional() });
+
+export async function connectEmail(input: unknown): Promise<EmailConnectResult> {
+  const s = await getSession();
+  if (!s) return { ok: false, error: "auth" };
+  assertRole(s, "admin");
+  const p = EmailInput.safeParse(input);
+  if (!p.success || !isResendApiKey(p.data.apiKey) || !isEmailAddress(p.data.address)) return { ok: false, error: "invalid" };
+  // Step 1 = key + address (the webhook URL only exists once the channel row does); step 2 = the signing secret.
+  const givenSecret = (p.data.signingSecret ?? "").trim();
+  if (givenSecret && !isSigningSecret(givenSecret)) return { ok: false, error: "secret" };
+  const apiKey = p.data.apiKey.trim(), address = p.data.address.trim().toLowerCase();
+  const data = getData();
+  const previous = await data.secrets.get<EmailChannelSecrets>(s.tenantId, "channel", "email");
+  const signingSecret = givenSecret || previous?.signingSecret || "";
+  const owner = await data.channels.findTenantByExternalId("email", address);
+  if (owner && owner !== s.tenantId) {
+    await data.audit.log(s.tenantId, s.userId, "channel.connect_failed", "email:in_use");
+    return { ok: false, error: "in_use" };
+  }
+  const test = await testResendAccount(apiKey, address);
+  if (!test.ok) {
+    await data.audit.log(s.tenantId, s.userId, "channel.connect_failed", `email:${test.error}`);
+    const e = test.error;
+    return { ok: false, error: e === "token" || e === "domain" || e === "network" || e === "rate" ? e : "unknown" };
+  }
+  try {
+    await data.channels.save(s.tenantId, "email", {
+      status: "connected",
+      publicInfo: { externalId: address, displayName: address, domain: domainOf(address), webhook: "pending", ...(signingSecret ? { secret: "set" } : {}), connectedAt: new Date().toISOString() },
+    });
+  } catch (e) {
+    if (e instanceof DataConflictError) {
+      await data.audit.log(s.tenantId, s.userId, "channel.connect_failed", "email:in_use");
+      return { ok: false, error: "in_use" };
+    }
+    throw e;
+  }
+  await data.secrets.set(s.tenantId, "channel", "email", { apiKey, address, ...(signingSecret ? { signingSecret } : {}) } satisfies EmailChannelSecrets);
+  await data.audit.log(s.tenantId, s.userId, "channel.connect", "email");
+  revalidatePath("/channels");
+  return { ok: true, address, domainChecked: test.domainChecked };
+}
+
+/** Step 2: the signing secret of the Resend webhook that points at this tenant's URL. */
+export async function saveEmailSigningSecret(input: unknown): Promise<{ ok: boolean; error?: "auth" | "secret" | "not_connected" }> {
+  const s = await getSession();
+  if (!s) return { ok: false, error: "auth" };
+  assertRole(s, "admin");
+  const p = z.object({ signingSecret: z.string().trim().max(300) }).safeParse(input);
+  if (!p.success || !isSigningSecret(p.data.signingSecret)) return { ok: false, error: "secret" };
+  const data = getData();
+  const a = await data.channels.get(s.tenantId, "email");
+  const sec = await data.secrets.get<EmailChannelSecrets>(s.tenantId, "channel", "email");
+  if (a.status !== "connected" || !sec?.apiKey || !sec.address) return { ok: false, error: "not_connected" };
+  await data.secrets.set(s.tenantId, "channel", "email", { ...sec, signingSecret: p.data.signingSecret.trim() });
+  await data.channels.save(s.tenantId, "email", { status: "connected", publicInfo: { ...a.publicInfo, webhook: "pending", secret: "set" } });
+  await data.audit.log(s.tenantId, s.userId, "channel.webhook_secret_saved", "email");
+  revalidatePath("/channels");
+  return { ok: true };
+}
+
+export async function disconnectEmail(): Promise<{ ok: boolean }> {
+  const s = await getSession();
+  if (!s) return { ok: false };
+  assertRole(s, "admin");
+  const data = getData();
+  await data.secrets.clear(s.tenantId, "channel", "email");
+  await data.channels.save(s.tenantId, "email", { status: "disconnected", publicInfo: {} });
+  await data.audit.log(s.tenantId, s.userId, "channel.disconnect", "email");
   revalidatePath("/channels");
   return { ok: true };
 }
