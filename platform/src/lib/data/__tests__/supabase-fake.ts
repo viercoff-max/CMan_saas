@@ -98,7 +98,7 @@ export const SCHEMA: Record<string, Spec> = {
   tenant_billing: {
     tenant: true,
     unique: [pk("tenant_billing", ["tenant_id"]), uq("tenant_billing", ["stripe_customer_id"]), uq("tenant_billing", ["stripe_subscription_id"])],
-    defaults: () => ({ stripe_customer_id: null, stripe_subscription_id: null, plan: null, status: null, price_id: null, amount: null, currency: null, current_period_end: null, cancel_at_period_end: false, last_event_at: null, updated_at: now() }),
+    defaults: () => ({ stripe_customer_id: null, stripe_subscription_id: null, plan: null, status: null, price_id: null, amount: null, currency: null, current_period_end: null, cancel_at_period_end: false, cancel_at: null, synced_at: null, livemode: null, past_due_since: null, updated_at: now() }),
   },
   billing_offers: {
     tenant: true,
@@ -106,7 +106,7 @@ export const SCHEMA: Record<string, Spec> = {
     defaults: () => { const t = now(); return { id: randomUUID(), currency: "mxn", status: "open", created_by: "", created_at: t, updated_at: t }; },
   },
   tenant_tax_info: { tenant: true, unique: [pk("tenant_tax_info", ["tenant_id"])], defaults: () => ({ updated_at: now() }) },
-  stripe_events: { tenant: false, unique: [pk("stripe_events", ["id"])], defaults: () => ({ received_at: now() }) },
+  stripe_events: { tenant: false, unique: [pk("stripe_events", ["id"])], defaults: () => ({ status: "done", received_at: now() }) },
   rate_limits: { tenant: false, unique: [pk("rate_limits", ["key"])], defaults: () => ({}) },
   login_attempts: { tenant: false, unique: [pk("login_attempts", ["id"])], defaults: () => ({ id: bigId(), at: now() }) },
   engine_lookup_failures: { tenant: true, unique: [pk("engine_lookup_failures", ["id"])], defaults: () => ({ id: bigId(), at: now() }) },

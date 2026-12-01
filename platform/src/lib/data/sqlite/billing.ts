@@ -4,7 +4,7 @@
 import { newId, nowIso } from "../../ids";
 import { DataConflictError, DataValidationError } from "../errors";
 import { CURRENCY_RE, STRIPE_EVENT_ID_RE, STRIPE_ID_RE, isBillingPlan, isSubscriptionStatus, validateBillingPatch, validateOfferAmount, validateTaxInfo } from "../rules";
-import type { BillingOffer, BillingRepo, OfferStatus, TaxInfo, TenantBilling } from "../types";
+import type { BillingOffer, BillingRepo, EventClaim, OfferStatus, TaxInfo, TenantBilling } from "../types";
 import { db, type Row } from "./conn";
 
 const str = (v: unknown): string | null => (v == null ? null : String(v));
@@ -15,7 +15,8 @@ function mapBilling(r: Row): TenantBilling {
     tenantId: String(r.tenant_id), stripeCustomerId: str(r.stripe_customer_id), stripeSubscriptionId: str(r.stripe_subscription_id),
     plan: isBillingPlan(r.plan) ? r.plan : null, status: isSubscriptionStatus(r.status) ? r.status : null, priceId: str(r.price_id),
     amount: r.amount == null ? null : Number(r.amount), currency: str(r.currency), currentPeriodEnd: str(r.current_period_end),
-    cancelAtPeriodEnd: Number(r.cancel_at_period_end ?? 0) === 1, lastEventAt: str(r.last_event_at), updatedAt: String(r.updated_at),
+    cancelAtPeriodEnd: Number(r.cancel_at_period_end ?? 0) === 1, cancelAt: str(r.cancel_at), syncedAt: str(r.synced_at),
+    livemode: r.livemode == null ? null : Number(r.livemode) === 1, pastDueSince: str(r.past_due_since), updatedAt: String(r.updated_at),
   };
 }
 const mapOffer = (r: Row): BillingOffer => ({
@@ -29,27 +30,65 @@ const mapTax = (r: Row): TaxInfo => ({
 
 const COLUMNS: Record<string, string> = {
   stripeSubscriptionId: "stripe_subscription_id", plan: "plan", status: "status", priceId: "price_id", amount: "amount", currency: "currency",
-  currentPeriodEnd: "current_period_end", cancelAtPeriodEnd: "cancel_at_period_end", lastEventAt: "last_event_at",
+  currentPeriodEnd: "current_period_end", cancelAtPeriodEnd: "cancel_at_period_end", syncedAt: "synced_at",
+  cancelAt: "cancel_at", livemode: "livemode", pastDueSince: "past_due_since",
 };
+
+/** SET clause + args of a validated patch (booleans as 0/1). */
+function setClause(patch: Parameters<BillingRepo["save"]>[1]): { sets: string[]; args: (string | number | null)[] } {
+  const v = validateBillingPatch(patch);
+  const sets: string[] = [], args: (string | number | null)[] = [];
+  for (const [k, col] of Object.entries(COLUMNS)) {
+    const val = (v as Record<string, unknown>)[k];
+    if (val === undefined) continue;
+    sets.push(`${col} = ?`);
+    args.push(typeof val === "boolean" ? (val ? 1 : 0) : (val as string | number | null));
+  }
+  sets.push("updated_at = ?"); args.push(nowIso());
+  return { sets, args };
+}
 
 export const billing: BillingRepo = {
   async get(tenantId) {
     const r = db().prepare("SELECT * FROM tenant_billing WHERE tenant_id = ?").get(tenantId) as Row | undefined;
     return r ? mapBilling(r) : null;
   },
-  async ensureCustomer(tenantId, customerId) {
+  async ensureCustomer(tenantId, customerId, livemode) {
     if (typeof customerId !== "string" || !STRIPE_ID_RE.test(customerId)) throw new DataValidationError("stripeCustomerId");
     const d = db();
     const cur = d.prepare("SELECT stripe_customer_id FROM tenant_billing WHERE tenant_id = ?").get(tenantId) as Row | undefined;
     if (cur?.stripe_customer_id) return String(cur.stripe_customer_id);
     try {
-      if (cur) d.prepare("UPDATE tenant_billing SET stripe_customer_id = ?, updated_at = ? WHERE tenant_id = ?").run(customerId, nowIso(), tenantId);
-      else d.prepare("INSERT INTO tenant_billing (tenant_id, stripe_customer_id, updated_at) VALUES (?,?,?)").run(tenantId, customerId, nowIso());
+      const lm = livemode === undefined ? null : livemode ? 1 : 0;
+      if (cur) d.prepare("UPDATE tenant_billing SET stripe_customer_id = ?, livemode = ?, updated_at = ? WHERE tenant_id = ?").run(customerId, lm, nowIso(), tenantId);
+      else d.prepare("INSERT INTO tenant_billing (tenant_id, stripe_customer_id, livemode, updated_at) VALUES (?,?,?,?)").run(tenantId, customerId, lm, nowIso());
     } catch (e) {
       if (isUnique(e)) throw new DataConflictError("customer_in_use");
       throw e;
     }
     return customerId;
+  },
+  async replaceCustomer(tenantId, oldId, newId, livemode) {
+    if (typeof newId !== "string" || !STRIPE_ID_RE.test(newId)) throw new DataValidationError("stripeCustomerId");
+    try {
+      return Number(db().prepare("UPDATE tenant_billing SET stripe_customer_id = ?, livemode = ?, updated_at = ? WHERE tenant_id = ? AND stripe_customer_id = ?")
+        .run(newId, livemode ? 1 : 0, nowIso(), tenantId, oldId).changes) === 1;
+    } catch (e) {
+      if (isUnique(e)) throw new DataConflictError("customer_in_use");
+      throw e;
+    }
+  },
+  async applySync(tenantId, patch, syncedAt) {
+    const { sets, args } = setClause({ ...patch, syncedAt });
+    const at = validateBillingPatch({ syncedAt }).syncedAt as string;
+    try {
+      const changed = db().prepare(`UPDATE tenant_billing SET ${sets.join(", ")} WHERE tenant_id = ? AND (synced_at IS NULL OR synced_at <= ?)`).run(...args, tenantId, at).changes;
+      if (Number(changed)) return "applied";
+    } catch (e) {
+      if (isUnique(e)) throw new DataConflictError("subscription_in_use");
+      throw e;
+    }
+    return (await billing.get(tenantId)) ? "stale" : "no_row";
   },
   // CROSS-TENANT by design (Stripe webhook routing).
   async findTenantByCustomer(customerId) {
@@ -58,15 +97,7 @@ export const billing: BillingRepo = {
     return r ? String(r.tenant_id) : null;
   },
   async save(tenantId, patch) {
-    const v = validateBillingPatch(patch);
-    const sets: string[] = [], args: (string | number | null)[] = [];
-    for (const [k, col] of Object.entries(COLUMNS)) {
-      const val = (v as Record<string, unknown>)[k];
-      if (val === undefined) continue;
-      sets.push(`${col} = ?`);
-      args.push(typeof val === "boolean" ? (val ? 1 : 0) : (val as string | number | null));
-    }
-    sets.push("updated_at = ?"); args.push(nowIso());
+    const { sets, args } = setClause(patch);
     try {
       const changed = db().prepare(`UPDATE tenant_billing SET ${sets.join(", ")} WHERE tenant_id = ?`).run(...args, tenantId).changes;
       if (!Number(changed)) return null;
@@ -126,9 +157,19 @@ export const billing: BillingRepo = {
   async deleteTaxInfo(tenantId) {
     return Number(db().prepare("DELETE FROM tenant_tax_info WHERE tenant_id = ?").run(tenantId).changes) === 1;
   },
-  async claimEvent(eventId, type) {
+  async claimEvent(eventId, type, opts = {}): Promise<EventClaim> {
     if (typeof eventId !== "string" || !STRIPE_EVENT_ID_RE.test(eventId)) throw new DataValidationError("eventId");
-    return Number(db().prepare("INSERT OR IGNORE INTO stripe_events (id, type, received_at) VALUES (?,?,?)").run(eventId, String(type).slice(0, 80), nowIso()).changes) === 1;
+    const now = opts.now ?? new Date();
+    const d = db();
+    if (Number(d.prepare("INSERT OR IGNORE INTO stripe_events (id, type, status, received_at) VALUES (?,?, 'processing', ?)").run(eventId, String(type).slice(0, 80), now.toISOString()).changes) === 1) return "claimed";
+    // Already seen: done = duplicate; processing for too long = its owner crashed, take it over.
+    const stale = new Date(now.getTime() - (opts.staleMs ?? 5 * 60_000)).toISOString();
+    if (Number(d.prepare("UPDATE stripe_events SET received_at = ? WHERE id = ? AND status = 'processing' AND received_at < ?").run(now.toISOString(), eventId, stale).changes) === 1) return "claimed";
+    const r = d.prepare("SELECT status FROM stripe_events WHERE id = ?").get(eventId) as Row | undefined;
+    return r && String(r.status) === "processing" ? "processing" : "duplicate";
+  },
+  async completeEvent(eventId) {
+    db().prepare("UPDATE stripe_events SET status = 'done' WHERE id = ?").run(eventId);
   },
   async releaseEvent(eventId) {
     db().prepare("DELETE FROM stripe_events WHERE id = ?").run(eventId);

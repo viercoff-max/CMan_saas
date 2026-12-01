@@ -22,7 +22,10 @@ create table if not exists public.tenant_billing (
   currency text check (currency is null or currency ~ '^[a-z]{3}$'),
   current_period_end timestamptz,
   cancel_at_period_end boolean not null default false,
-  last_event_at timestamptz,                                      -- newest Stripe event applied: an older one never overwrites it
+  cancel_at timestamptz,                                          -- when it ends (cancel_at, or the period end when it cancels at the period end)
+  synced_at timestamptz,                                          -- start of the Stripe retrieval that produced this state: compare-and-set, an older read never wins
+  livemode boolean,                                               -- Stripe mode of the customer (true = live); events of the other mode are ignored
+  past_due_since timestamptz,                                     -- first time we saw it past_due: the grace period counts from here
   updated_at timestamptz not null default now()
 );
 alter table public.tenant_billing enable row level security;
@@ -62,7 +65,12 @@ create table if not exists public.tenant_tax_info (
   postal_code text not null check (postal_code ~ '^[0-9]{5}$'),
   cfdi_use text not null check (cfdi_use ~ '^[A-Z]{1,2}[0-9]{2}$'), -- SAT key (c_UsoCFDI)
   email text not null check (char_length(email) between 3 and 254),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  -- 12 characters = persona moral, 13 = persona física: the regime must belong to that type (SAT c_RegimenFiscal).
+  constraint tenant_tax_info_regime_matches_rfc check (
+    (char_length(rfc) = 12 and tax_regime in ('601', '603', '610', '620', '622', '623', '624', '626'))
+    or (char_length(rfc) = 13 and tax_regime in ('605', '606', '607', '608', '610', '611', '612', '614', '615', '616', '621', '625', '626'))
+  )
 );
 alter table public.tenant_tax_info enable row level security;
 revoke all on public.tenant_tax_info from public, anon, authenticated;
@@ -75,7 +83,8 @@ grant all on public.tenant_tax_info to service_role;
 create table if not exists public.stripe_events (
   id text primary key check (id ~ '^evt_[A-Za-z0-9_]{3,250}$'),
   type text not null check (char_length(type) <= 80),
-  received_at timestamptz not null default now()
+  status text not null default 'done' check (status in ('processing', 'done')), -- two-phase claim: a stale 'processing' row can be claimed again
+  received_at timestamptz not null default now()                                -- when it was claimed (and re-claimed)
 );
 create index if not exists stripe_events_received_idx on public.stripe_events (received_at);
 alter table public.stripe_events enable row level security;

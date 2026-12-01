@@ -279,7 +279,7 @@ export function runMigrations(db: DatabaseSync): void {
         plan TEXT CHECK (plan IS NULL OR plan IN ('pro', 'business')),
         status TEXT CHECK (status IS NULL OR status IN ('incomplete','trialing','active','past_due','canceled','unpaid','incomplete_expired','paused')),
         price_id TEXT, amount INTEGER CHECK (amount IS NULL OR amount >= 0), currency TEXT,
-        current_period_end TEXT, cancel_at_period_end INTEGER NOT NULL DEFAULT 0, last_event_at TEXT,
+        current_period_end TEXT, cancel_at_period_end INTEGER NOT NULL DEFAULT 0, cancel_at TEXT, synced_at TEXT, livemode INTEGER, past_due_since TEXT,
         updated_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
     `)],
@@ -300,7 +300,7 @@ export function runMigrations(db: DatabaseSync): void {
     `)],
     ["stripe_events", () => db.exec(`
       CREATE TABLE IF NOT EXISTS stripe_events (
-        id TEXT PRIMARY KEY, type TEXT NOT NULL, received_at TEXT NOT NULL
+        id TEXT PRIMARY KEY, type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'done' CHECK (status IN ('processing', 'done')), received_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_stripe_events_received ON stripe_events(received_at);
     `)],

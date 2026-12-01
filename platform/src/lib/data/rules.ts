@@ -198,7 +198,11 @@ export function validateBillingPatch(p: BillingPatch): BillingPatch {
     if (c !== null && !CURRENCY_RE.test(c)) throw new DataValidationError("currency");
     out.currency = c;
   }
-  for (const k of ["currentPeriodEnd", "lastEventAt"] as const) {
+  if (p.livemode !== undefined) {
+    if (p.livemode !== null && typeof p.livemode !== "boolean") throw new DataValidationError("livemode");
+    out.livemode = p.livemode;
+  }
+  for (const k of ["currentPeriodEnd", "syncedAt", "cancelAt", "pastDueSince"] as const) {
     const v = p[k];
     if (v === undefined) continue;
     if (v !== null && (typeof v !== "string" || Number.isNaN(Date.parse(v)))) throw new DataValidationError(k);
@@ -222,6 +226,18 @@ export const RFC_RE = /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/;
 export const TAX_REGIME_RE = /^\d{3}$/;
 export const POSTAL_CODE_RE = /^\d{5}$/;
 export const CFDI_USE_RE = /^[A-Z]{1,2}\d{2}$/;
+/** SAT c_RegimenFiscal keys by taxpayer type: RFC of 12 characters = persona moral, 13 = persona física (610 and 626 apply to both). */
+export const REGIMES_MORAL: readonly string[] = ["601", "603", "610", "620", "622", "623", "624", "626"];
+export const REGIMES_FISICA: readonly string[] = ["605", "606", "607", "608", "610", "611", "612", "614", "615", "616", "621", "625", "626"];
+/** The date inside an RFC (YYMMDD, after the 3-4 letters) must exist. Feb 29 needs a leap year; the century is unknown, so yy % 4 === 0. */
+export function rfcDateValid(rfc: string): boolean {
+  const m = /^[A-ZÑ&]{3,4}(\d{2})(\d{2})(\d{2})/.exec(rfc);
+  if (!m) return false;
+  const yy = Number(m[1]), mm = Number(m[2]), dd = Number(m[3]);
+  if (mm < 1 || mm > 12 || dd < 1) return false;
+  const days = [31, yy % 4 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mm - 1];
+  return dd <= days;
+}
 /** Trims, upper-cases the RFC and validates like the CHECK constraints of public.tenant_tax_info. */
 export function validateTaxInfo(i: TaxInfoInput): TaxInfoInput {
   const t = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -231,7 +247,9 @@ export function validateTaxInfo(i: TaxInfoInput): TaxInfoInput {
   };
   if (!RFC_RE.test(o.rfc) || o.rfc.length < 12 || o.rfc.length > 13) throw new DataValidationError("rfc");
   if (o.legalName.length < 1 || o.legalName.length > 254) throw new DataValidationError("legalName");
+  if (!rfcDateValid(o.rfc)) throw new DataValidationError("rfc");
   if (!TAX_REGIME_RE.test(o.taxRegime)) throw new DataValidationError("taxRegime");
+  if (!(o.rfc.length === 12 ? REGIMES_MORAL : REGIMES_FISICA).includes(o.taxRegime)) throw new DataValidationError("taxRegime");
   if (!POSTAL_CODE_RE.test(o.postalCode)) throw new DataValidationError("postalCode");
   if (!CFDI_USE_RE.test(o.cfdiUse)) throw new DataValidationError("cfdiUse");
   if (o.email.length < 3 || o.email.length > 254 || !EMAIL_SHAPE.test(o.email)) throw new DataValidationError("email");

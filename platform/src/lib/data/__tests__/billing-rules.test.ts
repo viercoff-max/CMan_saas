@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { DataValidationError } from "../errors";
 import {
-  PLAN_AI_CAPS, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS, hasLiveSubscription, planAiCap, validateBillingPatch, validateOfferAmount, validateTaxInfo,
+  REGIMES_FISICA, REGIMES_MORAL, rfcDateValid, PLAN_AI_CAPS, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS, hasLiveSubscription, planAiCap, validateBillingPatch, validateOfferAmount, validateTaxInfo,
 } from "../rules";
 import { SUBSCRIPTION_STATUSES } from "../types";
 
@@ -32,12 +32,12 @@ describe("validateOfferAmount", () => {
 });
 
 describe("validateTaxInfo", () => {
-  const ok = { rfc: "XAXX010101000", legalName: "Negocio SA de CV", taxRegime: "601", postalCode: "06600", cfdiUse: "G03", email: "facturas@example.test" };
+  const ok = { rfc: "XAXX010101000", legalName: "Negocio SA de CV", taxRegime: "612", postalCode: "06600", cfdiUse: "G03", email: "facturas@example.test" };
   it("normalises (RFC upper case without spaces, name spaces, e-mail lower case)", () => {
     expect(validateTaxInfo({ ...ok, rfc: " gode 561231 gr8 ", legalName: " A   B ", email: " A@B.TEST ", cfdiUse: "p01" }))
       .toMatchObject({ rfc: "GODE561231GR8", legalName: "A B", email: "a@b.test", cfdiUse: "P01" });
-    expect(validateTaxInfo({ ...ok, rfc: "ÑAB010101AB1" }).rfc).toBe("ÑAB010101AB1"); // 12 characters (company), with Ñ
-    expect(validateTaxInfo({ ...ok, rfc: "&AB010101AB1" }).rfc).toBe("&AB010101AB1");
+    expect(validateTaxInfo({ ...ok, rfc: "ÑAB010101AB1", taxRegime: "601" }).rfc).toBe("ÑAB010101AB1"); // 12 characters (company), with Ñ
+    expect(validateTaxInfo({ ...ok, rfc: "&AB010101AB1", taxRegime: "603" }).rfc).toBe("&AB010101AB1");
   });
   it("rejects the wrong shapes", () => {
     const field = (bad: Record<string, string>) => { try { validateTaxInfo({ ...ok, ...bad }); return "ok"; } catch (e) { return (e as DataValidationError).field; } };
@@ -47,9 +47,26 @@ describe("validateTaxInfo", () => {
     expect(field({ legalName: "   " })).toBe("legalName");
     expect(field({ legalName: "x".repeat(255) })).toBe("legalName");
     expect(field({ taxRegime: "60" })).toBe("taxRegime");
+    expect(field({ taxRegime: "601" })).toBe("taxRegime"); // a company regime on a 13-character (person) RFC
+    expect(field({ rfc: "ABC010101AB1", taxRegime: "612" })).toBe("taxRegime"); // a person regime on a 12-character (company) RFC
+    expect(field({ taxRegime: "999" })).toBe("taxRegime");
+    expect(field({ rfc: "GODE561331GR8" })).toBe("rfc"); // month 13
+    expect(field({ rfc: "GODE570229GR8" })).toBe("rfc"); // Feb 29 of a year that is never a leap year
     expect(field({ postalCode: "6600" })).toBe("postalCode");
     expect(field({ cfdiUse: "GG3" })).toBe("cfdiUse");
     expect(field({ email: "x" })).toBe("email");
+  });
+});
+
+describe("RFC type and date rules", () => {
+  it("regimes: persona moral vs persona física, 610 and 626 are shared", () => {
+    expect(REGIMES_MORAL).toContain("601"); expect(REGIMES_MORAL).not.toContain("612");
+    expect(REGIMES_FISICA).toContain("612"); expect(REGIMES_FISICA).not.toContain("601");
+    for (const shared of ["610", "626"]) { expect(REGIMES_MORAL).toContain(shared); expect(REGIMES_FISICA).toContain(shared); }
+  });
+  it("rfcDateValid", () => {
+    for (const ok of ["XAXX010101000", "GODE561231GR8", "GODE560229GR8", "ABC000229AB1", "ABC990430AB1"]) expect(rfcDateValid(ok), ok).toBe(true);
+    for (const bad of ["GODE561301GR8", "GODE560001GR8", "GODE560100GR8", "GODE570229GR8", "GODE560431GR8", "123"]) expect(rfcDateValid(bad), bad).toBe(false);
   });
 });
 
@@ -97,5 +114,14 @@ describe("billing migration parity", () => {
     expect(sql).toContain("postal_code ~ '^[0-9]{5}$'");
     expect(sql).toContain("cfdi_use ~ '^[A-Z]{1,2}[0-9]{2}$'");
     expect(sql).toContain("id ~ '^evt_[A-Za-z0-9_]{3,250}$'");
+  });
+  it("the regime-matches-RFC CHECK lists exactly the regimes in code", () => {
+    const list = (re: RegExp) => [...(re.exec(sql)?.[1] ?? "").matchAll(/'(\d{3})'/g)].map((m) => m[1]);
+    expect(list(/char_length\(rfc\) = 12 and tax_regime in \(([^)]+)\)/)).toEqual([...REGIMES_MORAL]);
+    expect(list(/char_length\(rfc\) = 13 and tax_regime in \(([^)]+)\)/)).toEqual([...REGIMES_FISICA]);
+  });
+  it("the new columns and the two-phase event table exist", () => {
+    for (const col of ["cancel_at timestamptz", "synced_at timestamptz", "livemode boolean", "past_due_since timestamptz"]) expect(sql).toContain(col);
+    expect(sql).toContain("status text not null default 'done' check (status in ('processing', 'done'))");
   });
 });

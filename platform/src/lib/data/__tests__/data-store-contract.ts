@@ -29,7 +29,7 @@ const PURGE_NOOP = { cutoff: "2999-01-01T00:00:00.000Z", maskCutoff: "2999-01-01
 /** Valid as a SQLite tenant id AND as a Supabase tenant slug. */
 export const tenantKey = (p: string) => `${p}-${randomUUID()}`;
 const OLD = "2000-01-01T00:00:00.000Z";
-const TAX = { rfc: "XAXX010101000", legalName: "Negocio Ejemplo SA de CV", taxRegime: "601", postalCode: "06600", cfdiUse: "G03", email: "facturas@example.test" };
+const TAX = { rfc: "XAXX010101000", legalName: "Negocio Ejemplo SA de CV", taxRegime: "612", postalCode: "06600", cfdiUse: "G03", email: "facturas@example.test" };
 /** A unique Stripe-shaped id (cus_..., sub_..., price_...). */
 const sid = (p: string) => `${p}_${randomUUID().replace(/-/g, "")}`;
 
@@ -382,8 +382,8 @@ export function defineDataStoreContract(t: ContractTarget): void {
         expect(await data.billing.save(T, { status: "active" })).toBeNull(); // no row yet
         await data.billing.ensureCustomer(T, sid("cus")); await data.billing.ensureCustomer(U, sid("cus"));
         const sub = sid("sub"), end = "2027-01-15T12:00:00.000Z", at = "2026-12-15T10:00:00.000Z";
-        const saved = await data.billing.save(T, { stripeSubscriptionId: sub, plan: "pro", status: "active", priceId: sid("price"), amount: 29900, currency: "MXN", currentPeriodEnd: end, cancelAtPeriodEnd: true, lastEventAt: at });
-        expect(saved).toMatchObject({ stripeSubscriptionId: sub, plan: "pro", status: "active", amount: 29900, currency: "mxn", currentPeriodEnd: end, cancelAtPeriodEnd: true, lastEventAt: at });
+        const saved = await data.billing.save(T, { stripeSubscriptionId: sub, plan: "pro", status: "active", priceId: sid("price"), amount: 29900, currency: "MXN", currentPeriodEnd: end, cancelAtPeriodEnd: true, syncedAt: at });
+        expect(saved).toMatchObject({ stripeSubscriptionId: sub, plan: "pro", status: "active", amount: 29900, currency: "mxn", currentPeriodEnd: end, cancelAtPeriodEnd: true, syncedAt: at });
         // A partial patch only touches what it names; null clears.
         expect(await data.billing.save(T, { status: "past_due", cancelAtPeriodEnd: false })).toMatchObject({ plan: "pro", status: "past_due", cancelAtPeriodEnd: false, stripeSubscriptionId: sub });
         expect(await data.billing.save(T, { plan: null })).toMatchObject({ plan: null, status: "past_due" });
@@ -426,8 +426,17 @@ export function defineDataStoreContract(t: ContractTarget): void {
         const T = await newTenant("btx");
         expect(await data.billing.getTaxInfo(T)).toBeNull();
         const saved = await data.billing.saveTaxInfo(T, { ...TAX, rfc: " xaxx 010101 000 ", cfdiUse: "g03", email: "Facturas@Example.test", legalName: "  Negocio   Ejemplo  " });
-        expect(saved).toMatchObject({ tenantId: T, rfc: "XAXX010101000", cfdiUse: "G03", email: "facturas@example.test", legalName: "Negocio Ejemplo", taxRegime: "601", postalCode: "06600" });
+        expect(saved).toMatchObject({ tenantId: T, rfc: "XAXX010101000", cfdiUse: "G03", email: "facturas@example.test", legalName: "Negocio Ejemplo", taxRegime: "612", postalCode: "06600" });
         expect((await data.billing.saveTaxInfo(T, { ...TAX, rfc: "GODE561231GR8", postalCode: "11000" })).rfc).toBe("GODE561231GR8");
+        // 12 characters = persona moral (its own regimes); 13 = persona física. A regime of the other type is refused.
+        expect((await data.billing.saveTaxInfo(T, { ...TAX, rfc: "ABC010101AB1", taxRegime: "601" })).taxRegime).toBe("601");
+        await expect(data.billing.saveTaxInfo(T, { ...TAX, rfc: "ABC010101AB1", taxRegime: "612" })).rejects.toBeInstanceOf(DataValidationError);
+        await expect(data.billing.saveTaxInfo(T, { ...TAX, rfc: "GODE561231GR8", taxRegime: "601" })).rejects.toBeInstanceOf(DataValidationError);
+        await expect(data.billing.saveTaxInfo(T, { ...TAX, rfc: "GODE561231GR8", taxRegime: "999" })).rejects.toBeInstanceOf(DataValidationError);
+        for (const date of ["561331", "560031", "560100", "570229", "560230", "990431"]) // month 13 / 00, day 00, Feb 29 in a non-leap year, Feb 30, Apr 31
+          await expect(data.billing.saveTaxInfo(T, { ...TAX, rfc: `GODE${date}GR8` }), date).rejects.toBeInstanceOf(DataValidationError);
+        expect((await data.billing.saveTaxInfo(T, { ...TAX, rfc: "GODE560229GR8" })).rfc).toBe("GODE560229GR8"); // 1956 / 2056: a leap year
+        await data.billing.saveTaxInfo(T, { ...TAX, rfc: "GODE561231GR8", postalCode: "11000" });
         expect(await data.billing.getTaxInfo(T)).toMatchObject({ rfc: "GODE561231GR8", postalCode: "11000" });
         for (const bad of [{ rfc: "ABC" }, { rfc: "XAXX010101000000" }, { rfc: "XAXX010101-00" }, { legalName: "" }, { taxRegime: "60" }, { taxRegime: "6x1" }, { postalCode: "0660" }, { postalCode: "0660a" }, { cfdiUse: "G" }, { cfdiUse: "GGG03" }, { email: "no-es-correo" }])
           await expect(data.billing.saveTaxInfo(T, { ...TAX, ...bad })).rejects.toBeInstanceOf(DataValidationError);
@@ -437,16 +446,69 @@ export function defineDataStoreContract(t: ContractTarget): void {
         expect(await data.billing.getTaxInfo(T)).toBeNull();
       });
 
+      it("webhook idempotency, two phases: claimed -> processing for a duplicate -> done; a crashed claim is retaken after 5 minutes", async () => {
+        const e = sid("evt"), t0 = new Date("2026-12-01T10:00:00.000Z");
+        expect(await data.billing.claimEvent(e, "invoice.paid", { now: t0 })).toBe("claimed");
+        expect(await data.billing.claimEvent(e, "invoice.paid", { now: new Date(t0.getTime() + 60_000) })).toBe("processing"); // still being handled
+        expect(await data.billing.claimEvent(e, "invoice.paid", { now: new Date(t0.getTime() + 299_000) })).toBe("processing");
+        // The owner crashed: after 5 minutes exactly one new request takes it over, and the next one sees it as processing again.
+        const later = new Date(t0.getTime() + 6 * 60_000);
+        expect(await data.billing.claimEvent(e, "invoice.paid", { now: later })).toBe("claimed");
+        expect(await data.billing.claimEvent(e, "invoice.paid", { now: new Date(later.getTime() + 1000) })).toBe("processing");
+        await data.billing.completeEvent(e);
+        expect(await data.billing.claimEvent(e, "invoice.paid", { now: new Date(later.getTime() + 3_600_000) })).toBe("duplicate"); // done stays done, however old
+        // A release that never happens (it threw) cannot lose the event: the row is just a stale 'processing' one.
+        const lost = sid("evt");
+        await data.billing.claimEvent(lost, "invoice.paid", { now: t0 });
+        expect(await data.billing.claimEvent(lost, "invoice.paid", { now: later })).toBe("claimed");
+      });
+
       it("webhook idempotency: an event id is claimed once, can be released, and old ids are purged", async () => {
         const e = sid("evt");
-        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe(true);
-        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe(false);
+        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe("claimed");
+        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe("processing");
+        await data.billing.completeEvent(e);
+        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe("duplicate");
         await data.billing.releaseEvent(e);
-        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe(true);
+        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe("claimed");
         await expect(data.billing.claimEvent("not-an-event", "x")).rejects.toBeInstanceOf(DataValidationError);
         expect(await data.billing.purgeEventsBefore("2000-01-01T00:00:00.000Z")).toBe(0);
         expect(await data.billing.purgeEventsBefore(new Date(Date.now() + 60_000).toISOString())).toBeGreaterThanOrEqual(1);
-        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe(true); // forgotten, so claimable again
+        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe("claimed"); // forgotten, so claimable again
+      });
+
+      it("compare-and-set sync: only a read that started no earlier than the stored one can write", async () => {
+        const T = await newTenant("bcs"), U = await newTenant("bcs2");
+        const t1 = "2026-12-01T10:00:00.000Z", t2 = "2026-12-01T10:00:05.000Z", t0 = "2026-12-01T09:59:59.000Z";
+        expect(await data.billing.applySync(T, { status: "active" }, t1)).toBe("no_row");
+        await data.billing.ensureCustomer(T, sid("cus"), false);
+        await data.billing.ensureCustomer(U, sid("cus"), true);
+        const sub = sid("sub");
+        expect(await data.billing.applySync(T, { stripeSubscriptionId: sub, status: "active", plan: "pro", cancelAt: "2027-01-01T00:00:00.000Z", pastDueSince: null, livemode: false }, t2)).toBe("applied");
+        expect(await data.billing.applySync(T, { status: "canceled" }, t1)).toBe("stale"); // an OLDER read arrives late: it loses
+        expect(await data.billing.applySync(T, { status: "canceled" }, t0)).toBe("stale");
+        expect(await data.billing.get(T)).toMatchObject({ status: "active", plan: "pro", syncedAt: t2, cancelAt: "2027-01-01T00:00:00.000Z", livemode: false, pastDueSince: null });
+        expect(await data.billing.applySync(T, { status: "past_due", pastDueSince: "2026-12-01T10:00:06.000Z" }, t2)).toBe("applied"); // same instant: allowed
+        expect(await data.billing.get(T)).toMatchObject({ status: "past_due", pastDueSince: "2026-12-01T10:00:06.000Z" });
+        expect(await data.billing.applySync(T, { status: "active", pastDueSince: null }, "2026-12-01T10:01:00.000Z")).toBe("applied");
+        await expect(data.billing.applySync(T, { status: "active" }, "not a date")).rejects.toBeInstanceOf(DataValidationError);
+        await expect(data.billing.applySync(U, { stripeSubscriptionId: sub }, t2)).rejects.toBeInstanceOf(DataConflictError); // another business's subscription
+        expect((await data.billing.get(U))?.livemode).toBe(true);
+      });
+
+      it("a customer deleted at Stripe is replaced (only while the row still holds the old id) and its mode recorded", async () => {
+        const T = await newTenant("brc"), U = await newTenant("brc2");
+        const old = sid("cus"), fresh = sid("cus"), other = sid("cus");
+        await data.billing.ensureCustomer(T, old, false);
+        await data.billing.ensureCustomer(U, other, false);
+        expect(await data.billing.replaceCustomer(T, "cus_notthis", fresh, true)).toBe(false); // wrong old id: nothing
+        expect(await data.billing.replaceCustomer(T, old, fresh, true)).toBe(true);
+        expect(await data.billing.get(T)).toMatchObject({ stripeCustomerId: fresh, livemode: true });
+        expect(await data.billing.findTenantByCustomer(old)).toBeNull();
+        expect(await data.billing.findTenantByCustomer(fresh)).toBe(T);
+        await expect(data.billing.replaceCustomer(T, fresh, other, false)).rejects.toBeInstanceOf(DataConflictError); // another business's customer
+        expect(await data.billing.replaceCustomer(U, other, fresh, false).catch((e) => e)).toBeInstanceOf(DataConflictError);
+        expect((await data.billing.get(U))?.stripeCustomerId).toBe(other);
       });
     });
 

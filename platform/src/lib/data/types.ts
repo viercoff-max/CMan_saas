@@ -550,15 +550,25 @@ export interface TenantBilling {
   currency: string | null;
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;
-  /** Creation time of the newest Stripe event applied (an older event never overwrites a newer state). */
-  lastEventAt: string | null;
+  /** When Stripe says the subscription ends (cancel_at, or the period end when it cancels at the period end). */
+  cancelAt: string | null;
+  /** Start time of the Stripe retrieval that produced this state: a retrieval that started earlier never overwrites it. */
+  syncedAt: string | null;
+  /** Stripe mode of the customer (true = live). null = unknown (row created before this was recorded). */
+  livemode: boolean | null;
+  /** When we first saw the subscription as past_due (null otherwise): the grace period counts from here. */
+  pastDueSince: string | null;
   updatedAt: string;
 }
 /** Subscription fields a webhook may write. `undefined` = leave as is, `null` = clear. */
 export interface BillingPatch {
   stripeSubscriptionId?: string | null; plan?: BillingPlan | null; status?: SubscriptionStatus | null; priceId?: string | null;
-  amount?: number | null; currency?: string | null; currentPeriodEnd?: string | null; cancelAtPeriodEnd?: boolean; lastEventAt?: string | null;
+  amount?: number | null; currency?: string | null; currentPeriodEnd?: string | null; cancelAtPeriodEnd?: boolean; syncedAt?: string | null;
+  cancelAt?: string | null; livemode?: boolean | null; pastDueSince?: string | null;
 }
+export type SyncResult = "applied" | "stale" | "no_row";
+/** claimEvent: "claimed" = this request owns the event; "duplicate" = already processed; "processing" = another request is on it. */
+export type EventClaim = "claimed" | "duplicate" | "processing";
 export type OfferStatus = "open" | "accepted" | "canceled";
 /** A "Negocio" quote made by a platform admin: one monthly Stripe price for one business. At most one is open. */
 export interface BillingOffer {
@@ -576,7 +586,14 @@ export interface BillingRepo {
    * Stores this tenant's Stripe customer id when it has none (idempotent) and returns the id that is stored (an
    * existing id is never replaced). DataConflictError when another tenant already owns `customerId`.
    */
-  ensureCustomer(tenantId: string, customerId: string): Promise<string>;
+  ensureCustomer(tenantId: string, customerId: string, livemode?: boolean): Promise<string>;
+  /** The business's Stripe customer no longer exists at Stripe: point the row at a new one (only when it still holds `oldId`). */
+  replaceCustomer(tenantId: string, oldId: string, newId: string, livemode: boolean): Promise<boolean>;
+  /**
+   * Compare-and-set write of a subscription state read from Stripe at `syncedAt` (ISO, the START of the retrieval):
+   * applied only when no state from a later retrieval is stored, so a slower, older read can never win.
+   */
+  applySync(tenantId: string, patch: BillingPatch, syncedAt: string): Promise<SyncResult>;
   /** CROSS-TENANT by design (Stripe webhook routing): the business that owns this Stripe customer, else null. */
   findTenantByCustomer(customerId: string): Promise<string | null>;
   /** Updates the subscription fields of an existing row; null when the business has no billing row. DataConflictError when the subscription id belongs to another tenant. */
@@ -597,8 +614,14 @@ export interface BillingRepo {
   /** Validates (DataValidationError) and replaces the business's fiscal data. */
   saveTaxInfo(tenantId: string, v: TaxInfoInput): Promise<TaxInfo>;
   deleteTaxInfo(tenantId: string): Promise<boolean>;
-  /** Idempotency of the Stripe webhook (platform-level, ids only): true the first time an event id is seen. */
-  claimEvent(eventId: string, type: string): Promise<boolean>;
+  /**
+   * Two-phase idempotency of the Stripe webhook (platform-level, ids only). The first request claims the id as
+   * "processing"; a duplicate that arrives meanwhile gets "processing" (answer 409, Stripe retries); once completed it is
+   * "duplicate". A "processing" claim older than `staleMs` (default 5 minutes: the owner crashed) can be claimed again.
+   */
+  claimEvent(eventId: string, type: string, opts?: { now?: Date; staleMs?: number }): Promise<EventClaim>;
+  /** Marks a claimed event as done. */
+  completeEvent(eventId: string): Promise<void>;
   /** Forgets a claimed event (its processing failed, so Stripe's retry must run it again). */
   releaseEvent(eventId: string): Promise<void>;
   /** Deletes event ids received before `cutoffIso`; returns how many. */
