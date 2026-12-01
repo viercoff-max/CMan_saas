@@ -1,4 +1,4 @@
-# Siguientes pasos (para el dueño) — actualizado 2026-11-20
+# Siguientes pasos (para el dueño) — actualizado 2026-12-01
 
 Estado: el MVP está **en línea** en https://conversa-mvp.vercel.app (Vercel Hobby + Supabase `Vicame_saas`).
 Probado en línea el 2026-11-20: registro y confirmación de correo, panel de plataforma, contexto, Claude Haiku real,
@@ -176,3 +176,65 @@ modelo) se cotiza con el modelo predeterminado y se marca «estimado».
   predeterminado), con excepciones por negocio y costo máximo por plan.
 - **Fase C:** que cada negocio elija su modelo según su plan.
 - No verificado: la migración en Supabase real, las pantallas en un navegador con datos reales y `*-live.test.ts`.
+
+## Suscripciones mensuales con Stripe (rama `feat/stripe-billing`, sin publicar)
+Plan completo: `docs/PLAN-2026-12-01-stripe-suscripciones.md`. **Sin `STRIPE_SECRET_KEY` la plataforma funciona
+exactamente como hoy** («Contactar con un agente de ventas», sin botones de pago); solo Gratis deja de tener el botón de
+ventas. Modelo: **Pro** con precio fijo (el dueño del negocio se suscribe con tarjeta desde «Plan y uso»), **Negocio**
+cotizado (tú le pones un monto mensual en la consola y el dueño lo acepta y paga). Moneda **MXN**. **CFDI manual:** Stripe
+manda su recibo; tú emites la factura con los datos fiscales que el negocio captura en «Plan y uso».
+
+**Orden de publicación (importante)**
+1. Aplicar en Supabase la migración `supabase/migrations/20261201120000_billing.sql` **ANTES** de desplegar el código
+   (crea `tenant_billing`, `billing_offers`, `tenant_tax_info` y `stripe_events`; todo solo para el servidor, con RLS y sin
+   políticas). Después correr `supabase/tests/billing.sql` en un proyecto o rama de prueba (no lo corre `npm test`).
+2. Desplegar el código con Stripe **apagado** (sin variables) y comprobar que todo sigue igual.
+3. Configurar Stripe en modo de **prueba** (abajo), probar de punta a punta y solo entonces pasar a claves `live`.
+
+**Lo que haces tú en Stripe (modo de prueba primero)**
+1. Crear la cuenta de Stripe (México) y activar el modo de prueba.
+2. Crear el producto **Pro**: precio **recurrente, mensual, en MXN** (el monto se define ahí, no en el código). Define si el
+   precio lleva el IVA incluido (*Tax behavior*: «Inclusive»); la app muestra «IVA incluido» o «+ IVA» según eso.
+   Copia el id del precio (`price_…`) a `STRIPE_PRO_PRICE_ID`.
+3. Crear el producto **Negocio** (sin precio fijo: la consola crea un precio mensual en MXN por cada propuesta). Copia su id
+   (`prod_…`) a `STRIPE_BUSINESS_PRODUCT_ID`.
+4. En Vercel (Production y Preview, **solo claves de prueba** al principio) definir: `STRIPE_SECRET_KEY` (`sk_test_…`),
+   `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE_ID`, `STRIPE_BUSINESS_PRODUCT_ID`. Opcionales: `AI_CAP_PRO` (3 000 000 por
+   defecto) y `AI_CAP_BUSINESS` (10 000 000 por defecto): tope mensual de IA que recibe el negocio al activarse el plan.
+5. Crear el endpoint del webhook: **`https://holaconversa.com/api/webhooks/stripe`**, con estos 6 eventos y ninguno más:
+   `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `invoice.payment_failed`, `invoice.paid`. Copia su *signing secret* (`whsec_…`) a
+   `STRIPE_WEBHOOK_SECRET` y vuelve a desplegar.
+6. Activar el **Customer Portal** (Configuración → Facturación → Portal de clientes): permitir cambiar la tarjeta, ver
+   facturas y **cancelar la suscripción** (al final del periodo).
+7. Activar los **recibos por correo** de pagos exitosos (Configuración → Correos de clientes) y, si lo quieres, la
+   recolección de RFC (la app ya pide el *tax ID* en Checkout).
+
+**Qué hay**
+- **Plan y uso (`/billing`):** Pro muestra su precio real de Stripe; el **dueño** ve «Suscribirme a Pro» (los demás roles:
+  «Pídele al dueño…»). Con suscripción: estado, próximo cobro o «se cancela el …» y «Administrar pago y facturas» (portal).
+  «Negocio»: si tienes una propuesta abierta para ese negocio, ve «Tu propuesta del plan Negocio: $X al mes» y «Aceptar y
+  pagar». Sección «Datos de facturación (CFDI)» para dueño y admin. Aviso de pago pendiente también en todo el panel.
+- **Precios (`/precios`):** con Stripe, Pro muestra su precio y «Crear cuenta y suscribirme» (`/signup?next=/billing`).
+- **Consola:** Resumen (ingreso mensual recurrente, negocios que pagan, pagos pendientes), Negocios (insignia de pago y
+  filtros «Pagando» / «Pago pendiente»), ficha del negocio (suscripción, enlace al cliente en Stripe, **crear/cancelar la
+  propuesta Negocio** con el monto en pesos con IVA incluido, y los datos fiscales para el CFDI) y Configuración (estado de
+  Stripe: solo configurado o no). Con una suscripción vigente el cambio manual de plan se bloquea («Este plan lo controla Stripe»).
+- **Webhook `/api/webhooks/stripe`:** verifica la firma sobre el cuerpo crudo, es idempotente (90 días, tabla
+  `stripe_events`) y solo cambia al negocio dueño del cliente de Stripe guardado por nosotros (nunca por `metadata`).
+  `active`/`trialing` ponen el plan y su tope de IA; `past_due` conserva el plan y avisa; `canceled`/`unpaid`/
+  `incomplete_expired` bajan a Gratis (nunca se borran datos). Un evento más viejo que el estado ya aplicado se ignora.
+- **Legal (borrador, `LEGAL_DRAFT` sigue en `true`):** términos con renovación automática mensual, IVA, cancelación al final
+  del periodo, sin reembolsos parciales, aviso de precio con 30 días, baja a Gratis por falta de pago y CFDI a solicitud;
+  privacidad con Stripe como encargado y los datos fiscales. **Pásalos por un abogado antes de cobrar.**
+
+**Cómo emitir un CFDI (manual):** ficha del negocio en la consola → «Datos fiscales para el CFDI» (RFC, razón social,
+régimen, código postal, uso del CFDI y correo) → factura desde tu sistema con el monto del recibo de Stripe. El negocio
+puede borrar sus datos fiscales cuando quiera; se borran con el negocio.
+
+**Pasar a producción (live):** repetir los pasos 2 a 7 con las claves y productos de modo **live** (los ids cambian), cambiar
+las variables en Vercel y volver a desplegar. Probar antes con una tarjeta de prueba de Stripe (`4242 4242 4242 4242`) en
+modo de prueba: suscribirse, ver el plan cambiar, simular un cobro fallido, cancelar desde el portal.
+
+**No verificado (nada se probó contra Stripe real):** el pago de punta a punta, la firma con tu *signing secret* real, el
+Customer Portal, el recibo por correo, la migración en Supabase real ni `supabase/tests/billing.sql`.
