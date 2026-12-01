@@ -1,0 +1,90 @@
+// Stripe client and configuration (SERVER ONLY). Never import this from a "use client" file: the secret key must
+// never reach the browser. With STRIPE_SECRET_KEY empty billing is OFF and the whole app behaves as before.
+// Logs carry codes only (never amounts, e-mails or tax data).
+import Stripe from "stripe";
+
+/** Pinned on purpose: the SDK types and our field reads match exactly this API version. */
+export const STRIPE_API_VERSION = "2026-11-18.endive" as const;
+
+type Env = Record<string, string | undefined>;
+const clean = (v: string | undefined) => v?.trim() ?? "";
+
+/** Billing is on only when a secret key is configured. */
+export function billingEnabled(env: Env = process.env): boolean {
+  return clean(env.STRIPE_SECRET_KEY) !== "";
+}
+
+/** "test" / "live" from the key prefix (a boolean-like fact, never the key itself). null = billing off. */
+export function stripeMode(env: Env = process.env): "test" | "live" | null {
+  const k = clean(env.STRIPE_SECRET_KEY);
+  if (!k) return null;
+  return k.startsWith("sk_live_") || k.startsWith("rk_live_") ? "live" : "test";
+}
+
+export const proPriceId = (env: Env = process.env): string => clean(env.STRIPE_PRO_PRICE_ID);
+export const businessProductId = (env: Env = process.env): string => clean(env.STRIPE_BUSINESS_PRODUCT_ID);
+export const webhookSecret = (env: Env = process.env): string => clean(env.STRIPE_WEBHOOK_SECRET);
+
+let client: { key: string; stripe: Stripe } | null = null;
+let override: Stripe | null = null;
+
+/** Tests only: replaces the SDK client (no network). Pass null to restore. */
+export function setStripeForTests(s: Stripe | null): void {
+  override = s;
+  priceCache = null;
+}
+
+/** Lazy singleton. Throws when billing is off: callers check billingEnabled() first. */
+export function getStripe(env: Env = process.env): Stripe {
+  if (override) return override;
+  const key = clean(env.STRIPE_SECRET_KEY);
+  if (!key) throw new Error("stripe_not_configured");
+  if (!client || client.key !== key) {
+    client = { key, stripe: new Stripe(key, { apiVersion: STRIPE_API_VERSION, maxNetworkRetries: 1, timeout: 15_000 }) };
+  }
+  return client.stripe;
+}
+
+// ---------------------------------------------------------------- Pro price (shown on /precios and "Plan y uso")
+export type TaxBehavior = "inclusive" | "exclusive" | "unspecified";
+export interface ProPrice {
+  /** Smallest currency unit (centavos). */
+  amount: number;
+  /** Lower case ISO code, e.g. "mxn". */
+  currency: string;
+  taxBehavior: TaxBehavior;
+}
+
+const PRICE_TTL_MS = 10 * 60 * 1000;
+let priceCache: { at: number; key: string; value: ProPrice | null } | null = null;
+
+/**
+ * The Pro price read from Stripe (prices.retrieve), cached in memory for 10 minutes. null when billing is off, the
+ * price id is missing, the price is not a usable recurring monthly amount or Stripe could not be reached (failures
+ * are cached for one minute so a Stripe outage does not slow every page).
+ */
+export async function getProPrice(now = Date.now(), env: Env = process.env): Promise<ProPrice | null> {
+  if (!billingEnabled(env) && !override) return null;
+  const id = proPriceId(env);
+  if (!id) return null;
+  if (priceCache && priceCache.key === id && now - priceCache.at < (priceCache.value ? PRICE_TTL_MS : 60_000)) return priceCache.value;
+  let value: ProPrice | null = null;
+  try {
+    const p = await getStripe(env).prices.retrieve(id);
+    if (p.active && p.unit_amount != null && p.recurring?.interval === "month") {
+      const tb = p.tax_behavior;
+      value = { amount: p.unit_amount, currency: String(p.currency).toLowerCase(), taxBehavior: tb === "inclusive" ? "inclusive" : tb === "exclusive" ? "exclusive" : "unspecified" };
+    }
+  } catch (e) {
+    console.error(`[billing] pro price not read: ${errorCode(e)}`);
+  }
+  priceCache = { at: now, key: id, value };
+  return value;
+}
+
+/** Short, non-sensitive code of an error (Stripe type/code or the error name): never the message. */
+export function errorCode(e: unknown): string {
+  const x = e as { type?: unknown; code?: unknown; name?: unknown } | null;
+  const pick = (v: unknown) => (typeof v === "string" && /^[A-Za-z0-9_.-]{1,60}$/.test(v) ? v : "");
+  return pick(x?.code) || pick(x?.type) || pick(x?.name) || "error";
+}
