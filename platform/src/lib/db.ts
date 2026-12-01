@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { DEFAULT_MODEL_PRICES } from "./data/rules";
 
 /** Runtime data folder. In production keep it OUT of OneDrive (see docs/RUNBOOK.md), e.g. C:\ProgramData\SocialInbox\data. */
 export const DATA_DIR = process.env.DATA_DIR?.trim() || path.join(process.cwd(), "data");
@@ -172,6 +173,28 @@ export function runMigrations(db: DatabaseSync): void {
         PRIMARY KEY (tenant_id, period)
       );
     `)],
+    // Phase A (console AI costs), same shape as supabase/migrations/20261130120000_ai_usage_models.sql.
+    ["ai_usage_models", () => db.exec(`
+      CREATE TABLE IF NOT EXISTS ai_usage_models (
+        tenant_id TEXT NOT NULL, period TEXT NOT NULL, model TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0, cache_read_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (tenant_id, period, model)
+      );
+    `)],
+    ["ai_model_prices", () => db.exec(`
+      CREATE TABLE IF NOT EXISTS ai_model_prices (
+        model TEXT PRIMARY KEY, label TEXT NOT NULL DEFAULT '',
+        input_per_mtok REAL NOT NULL, cache_write_per_mtok REAL NOT NULL, cache_read_per_mtok REAL NOT NULL, output_per_mtok REAL NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')), updated_by TEXT
+      );
+    `)],
+    ["ai_model_prices.seed", () => {
+      // Never overwrites an edited price: same rows as the migration.
+      const ins = db.prepare("INSERT OR IGNORE INTO ai_model_prices (model, label, input_per_mtok, cache_write_per_mtok, cache_read_per_mtok, output_per_mtok) VALUES (?,?,?,?,?,?)");
+      for (const p of DEFAULT_MODEL_PRICES) ins.run(p.model, p.label, p.inputPerMtok, p.cacheWritePerMtok, p.cacheReadPerMtok, p.outputPerMtok);
+    }],
     ["tenants.slug", () => addColumnIfMissing(db, "tenants", "slug", "slug TEXT")],
     ["tenants.plan", () => addColumnIfMissing(db, "tenants", "plan", "plan TEXT NOT NULL DEFAULT 'free'")],
     ["tenants.status", () => addColumnIfMissing(db, "tenants", "status", "status TEXT NOT NULL DEFAULT 'active'")],

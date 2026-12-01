@@ -15,6 +15,16 @@ export function utcDays(now: Date, days: number): string[] {
   return Array.from({ length: days }, (_, i) => new Date(end - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10));
 }
 
+/** `months` clamped to 1..12 (default 6) and the "YYYY-MM-01" periods ending at the month of `now` (UTC), oldest first. */
+export function usageMonths(now: Date, months: number | undefined): string[] {
+  const m = Math.floor(Number(months ?? 6));
+  const n = Number.isFinite(m) ? Math.min(12, Math.max(1, m)) : 6;
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (n - 1 - i), 1));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
+  });
+}
+
 /** Only status active/suspended, a known plan and a whole-number cap 0..1e9; at least one field. */
 export function normalizeTenantPatch(p: PlatformTenantPatch): PlatformTenantPatch {
   const out: PlatformTenantPatch = {};

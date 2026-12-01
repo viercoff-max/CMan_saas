@@ -170,7 +170,23 @@ export interface PlatformRepo {
   audit(q: PlatformAuditQuery): Promise<PlatformAuditRow[]>;
   /** Upper bound of the AI tokens reserved today by every tenant (engine/spend.ts shared day counter). */
   aiReservedToday(now?: Date): Promise<number>;
+  /** AI usage per month (the last `months` 1..12, oldest first, current month included) of all tenants or one. */
+  aiUsage(q?: AiUsageQuery): Promise<AiUsageMonth[]>;
+  /** The platform's model price list (USD per million tokens), sorted by model. */
+  modelPrices(): Promise<ModelPrice[]>;
+  /** Adds or replaces one model's prices (validated by validateModelPrice; throws DataValidationError). */
+  setModelPrice(p: ModelPrice, updatedBy: string): Promise<void>;
 }
+export interface AiUsageQuery { now?: Date; months?: number; tenantId?: string }
+export interface AiUsageMonth {
+  /** "YYYY-MM-01". */
+  period: string;
+  /** ai_usage of the month: input = ALL input (cache included). */
+  total: { requests: number; inputTokens: number; outputTokens: number };
+  models: ModelUsageRow[];
+}
+/** USD per million tokens. Cache write = the 5-minute price. */
+export interface ModelPrice { model: string; label: string; inputPerMtok: number; cacheWritePerMtok: number; cacheReadPerMtok: number; outputPerMtok: number }
 export const LEGAL_HOLD_LIFT_REASONS = ["resolved", "no_risk", "authority_release", "error"] as const;
 export const PLATFORM_AUDIT_PREFIXES = /^[a-z_]+\.$/;
 
@@ -416,10 +432,23 @@ export interface AuditRepo {
   deleteByActor(tenantId: string, actor: string): Promise<number>;
 }
 export interface UsageRow { tenantId: string; period: string; requests: number; inputTokens: number; outputTokens: number }
+/**
+ * One month x model counters (ai_usage_models). `inputTokens` is the input WITHOUT cache: the cache has its own
+ * columns, so the total input of the rows = inputTokens + cacheWriteTokens + cacheReadTokens.
+ */
+export interface ModelUsageRow { model: string; requests: number; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number }
 export interface UsageRepo {
-  /** Adds to the month of `at` (period = first day of that month, UTC, "YYYY-MM-01"). */
-  record(tenantId: string, v: { requests?: number; inputTokens?: number; outputTokens?: number }, at?: Date): Promise<UsageRow>;
+  /**
+   * Adds to the month of `at` (period = first day of that month, UTC, "YYYY-MM-01").
+   * `inputTokens` is the TOTAL input (uncached + cache writes + cache reads): what the monthly cap counts. When `model`
+   * is a real model (not "offline" / "unknown") the call is also added to the per-model counters, splitting the cache:
+   * uncached = inputTokens - cacheWriteTokens - cacheReadTokens (never negative). The total is written FIRST (the caps
+   * read it); if the per-model write fails the error is thrown after the total is already stored.
+   */
+  record(tenantId: string, v: { requests?: number; inputTokens?: number; outputTokens?: number; model?: string; cacheReadTokens?: number; cacheWriteTokens?: number }, at?: Date): Promise<UsageRow>;
   get(tenantId: string, period?: string): Promise<UsageRow>;
+  /** This tenant's usage of a month split by model (period "YYYY-MM-01", default current), sorted by model. */
+  byModel(tenantId: string, period?: string): Promise<ModelUsageRow[]>;
   /**
    * Tokens left this month: tenants.aiMonthlyTokenCap - (inputTokens + outputTokens) of the month of `now`,
    * never negative. 0 when the tenant does not exist or is not active (fail closed; L1).

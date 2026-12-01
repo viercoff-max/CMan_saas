@@ -222,12 +222,14 @@ describe("tenant scoping of every query the Supabase backend issued", () => {
     { name: "platform.audit (all tenants, by action prefix)", match: (q) => q.table === "audit_log" && q.kind === "select" && has(q, "action", "like") && !has(q, "tenant_id") },
     { name: "platform.demoTenantIds", match: (q) => q.table === "audit_log" && q.kind === "select" && q.filters.length === 1 && q.filters[0].col === "action" && q.filters[0].val === "demo.business" },
     { name: "platformAdmins.list (global role)", match: (q) => q.table === "platform_admins" && q.kind === "select" && q.filters.length === 0 && q.columns === "user_id, created_at" },
+    // Phase A: the platform's model price list (platform-level table, no tenant; read and edited by platform admins only).
+    { name: "platform.modelPrices / setModelPrice (platform-level table, no tenant)", match: (q) => q.table === "ai_model_prices" },
     { name: "salesLeads (platform-level table, no tenant)", match: (q) => q.table === "sales_leads" },
     { name: "audit.log (global row)", match: (q) => q.table === "audit_log" && q.kind === "insert" && !!q.rows?.length && q.rows.every((r) => r.tenant_id === null) },
   ];
   const tenantScoped = (q: Recorded): boolean => {
     // Global RPCs: the rate limiter and the platform-admin tenant list (tenants.listAll, CROSS-TENANT by design).
-    if (q.kind === "rpc") return q.table === "rate_limit_hit" || q.table === "platform_tenant_overview" || q.table === "platform_stats" || UUID.test(String(q.args?.p_tenant ?? ""));
+    if (q.kind === "rpc") return q.table === "rate_limit_hit" || q.table === "platform_tenant_overview" || q.table === "platform_stats" || q.table === "platform_ai_usage" || UUID.test(String(q.args?.p_tenant ?? ""));
     if (q.table === "platform_admins") return q.kind === "select" && has(q, "user_id"); // global role lookup
     if (!TENANT_TABLES.includes(q.table)) {
       // tenants: by id / slug only, or the retention job's id listing; global counters are not tenant-owned.
@@ -245,7 +247,7 @@ describe("tenant scoping of every query the Supabase backend issued", () => {
     // ...and the suite really exercised every tenant-owned table and every cross-tenant path.
     for (const t of TENANT_TABLES) expect(fake.log.some((q) => q.table === t), t).toBe(true);
     for (const c of CROSS_TENANT) expect(fake.log.some(c.match), c.name).toBe(true);
-    for (const fn of ["rate_limit_hit", "usage_add", "conversation_touch", "retention_purge_tenant", "retention_delete_conversations", "platform_tenant_overview", "platform_stats", "platform_lift_legal_hold"])
+    for (const fn of ["rate_limit_hit", "usage_add", "conversation_touch", "retention_purge_tenant", "retention_delete_conversations", "platform_tenant_overview", "platform_stats", "platform_lift_legal_hold", "usage_add_model", "platform_ai_usage"])
       expect(fake.log.some((q) => q.kind === "rpc" && q.table === fn), fn).toBe(true);
   });
 });

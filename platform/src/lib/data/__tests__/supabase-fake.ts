@@ -9,6 +9,7 @@
 // Every executed query is recorded in `log` so tests can assert that tenant-owned queries carry a tenant_id filter.
 // The live suite (supabase-contract-live.test.ts) checks the same behaviour against a real project.
 import { randomUUID } from "node:crypto";
+import { DEFAULT_MODEL_PRICES } from "../rules";
 import type { AuthUser, Db, DbError, DbResult, Query, Row, StorageBucketApi, StorageError, StorageObject, Table } from "../supabase/client";
 
 type Op = "eq" | "neq" | "in" | "is" | "lt" | "lte" | "gt" | "gte" | "like" | "ilike";
@@ -88,6 +89,9 @@ export const SCHEMA: Record<string, Spec> = {
     refs: [{ cols: ["tenant_id", "conversation_id"], table: "conversations", to: ["tenant_id", "id"] }],
   },
   ai_usage: { tenant: true, unique: [pk("ai_usage", ["tenant_id", "period"])], defaults: () => ({ requests: 0, input_tokens: 0, output_tokens: 0, updated_at: now() }) },
+  ai_usage_models: { tenant: true, unique: [pk("ai_usage_models", ["tenant_id", "period", "model"])], defaults: () => ({ requests: 0, input_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, output_tokens: 0, updated_at: now() }) },
+  // Platform-level price list (no tenant). Seeded in the FakeSupabase constructor like the migration does.
+  ai_model_prices: { tenant: false, unique: [pk("ai_model_prices", ["model"])], defaults: () => ({ label: "", updated_at: now(), updated_by: null }) },
   // tenant_id is nullable in Postgres (global rows); the fake's tenant FK check skips null tenant ids for this table.
   audit_log: { tenant: true, nullableTenant: true, unique: [pk("audit_log", ["id"])], defaults: () => ({ id: randomUUID(), actor_user_id: null, detail: "", created_at: now() }) },
   rate_limits: { tenant: false, unique: [pk("rate_limits", ["key"])], defaults: () => ({}) },
@@ -134,6 +138,16 @@ export class FakeSupabase implements Db {
   readonly log: Recorded[] = [];
   readonly authUsers = new Map<string, AuthUser>();
   private failures: { table: string; error: DbError }[] = [];
+
+  constructor() {
+    // Same seed as supabase/migrations/20261130120000_ai_usage_models.sql.
+    for (const p of DEFAULT_MODEL_PRICES) {
+      this.tables.ai_model_prices.push({
+        model: p.model, label: p.label, input_per_mtok: p.inputPerMtok, cache_write_per_mtok: p.cacheWritePerMtok,
+        cache_read_per_mtok: p.cacheReadPerMtok, output_per_mtok: p.outputPerMtok, updated_at: now(), updated_by: null,
+      });
+    }
+  }
 
   /** The next query on `table` (or rpc name) returns `error`. */
   failNext(table: string, error: DbError) { this.failures.push({ table, error }); }
@@ -435,6 +449,40 @@ const RPCS: Record<string, (db: FakeSupabase, a: Row) => unknown> = {
     r.input_tokens = Number(r.input_tokens) + Math.max(0, Number(a.p_input_tokens ?? 0));
     r.output_tokens = Number(r.output_tokens) + Math.max(0, Number(a.p_output_tokens ?? 0));
     return { requests: r.requests, input_tokens: r.input_tokens, output_tokens: r.output_tokens };
+  },
+  // Mirrors 20261130120000_ai_usage_models.sql.
+  usage_add_model(db, a) {
+    const tid = requireTenant(a);
+    if (a.p_period == null) throw new Fail(err("22004", "tenant_and_period_required"));
+    if (!/^[a-z0-9][a-z0-9.-]{0,63}$/.test(String(a.p_model ?? ""))) throw new Fail(err("22023", "invalid_model"));
+    const rows = db.tables.ai_usage_models;
+    let r = rows.find((x) => x.tenant_id === tid && x.period === a.p_period && x.model === a.p_model);
+    if (!r) { r = { tenant_id: tid, period: a.p_period, model: a.p_model, requests: 0, input_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, output_tokens: 0, updated_at: now() }; rows.push(r); db.checkConstraints("ai_usage_models", rows); }
+    const add = (k: string, v: unknown) => { r![k] = Number(r![k]) + Math.max(0, Number(v ?? 0)); };
+    add("requests", a.p_requests); add("input_tokens", a.p_input); add("cache_write_tokens", a.p_cache_write);
+    add("cache_read_tokens", a.p_cache_read); add("output_tokens", a.p_output);
+    return { requests: r.requests, input_tokens: r.input_tokens, cache_write_tokens: r.cache_write_tokens, cache_read_tokens: r.cache_read_tokens, output_tokens: r.output_tokens };
+  },
+  platform_ai_usage(db, a) {
+    const at = new Date(String(a.p_now ?? ""));
+    if (!a.p_now || Number.isNaN(at.getTime())) throw new Fail(err("22023", "invalid_now"));
+    const months = Math.min(12, Math.max(1, Math.floor(Number(a.p_months ?? 6)) || 6));
+    const tid = a.p_tenant == null ? null : String(a.p_tenant);
+    const mine = (r: Row) => tid === null || r.tenant_id === tid;
+    const periods = Array.from({ length: months }, (_, i) => {
+      const d = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() - (months - 1 - i), 1));
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
+    });
+    const sum = (rs: Row[], k: string) => rs.reduce((s, r) => s + Number(r[k] ?? 0), 0);
+    return periods.map((period) => {
+      const u = db.tables.ai_usage.filter((r) => mine(r) && r.period === period);
+      const ms = db.tables.ai_usage_models.filter((r) => mine(r) && r.period === period);
+      const models = [...new Set(ms.map((r) => String(r.model)))].sort().map((model) => {
+        const g = ms.filter((r) => r.model === model);
+        return { model, requests: sum(g, "requests"), input: sum(g, "input_tokens"), cache_write: sum(g, "cache_write_tokens"), cache_read: sum(g, "cache_read_tokens"), output: sum(g, "output_tokens") };
+      });
+      return { period, total: { requests: sum(u, "requests"), input: sum(u, "input_tokens"), output: sum(u, "output_tokens") }, models };
+    });
   },
   conversation_touch(db, a) {
     const tid = requireTenant(a);

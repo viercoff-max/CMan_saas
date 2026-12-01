@@ -1,7 +1,7 @@
 // Audit log, AI usage, engine limiter and login/rate-limit counters (SQLite).
 import { newId, nowIso } from "../../ids";
-import { nonNeg, tokensRemaining, usagePeriod } from "../rules";
-import type { AuditQuery, AuditRepo, LimiterRepo, RateLimitsRepo, UsageRepo, UsageRow } from "../types";
+import { nonNeg, normalizeModel, splitInput, tokensRemaining, usagePeriod } from "../rules";
+import type { AuditQuery, AuditRepo, LimiterRepo, ModelUsageRow, RateLimitsRepo, UsageRepo, UsageRow } from "../types";
 import { db, type Row } from "./conn";
 
 function auditWhere(tenantId: string, q: AuditQuery = {}): { sql: string; args: string[] } {
@@ -37,6 +37,12 @@ function readUsage(tenantId: string, period: string): UsageRow {
   return { tenantId, period, requests: Number(r?.requests ?? 0), inputTokens: Number(r?.input_tokens ?? 0), outputTokens: Number(r?.output_tokens ?? 0) };
 }
 
+/** ai_usage_models row -> ModelUsageRow (also used by the platform console reads). */
+export const mapModelUsage = (r: Row): ModelUsageRow => ({
+  model: String(r.model), requests: Number(r.requests ?? 0), inputTokens: Number(r.input_tokens ?? 0),
+  cacheWriteTokens: Number(r.cache_write_tokens ?? 0), cacheReadTokens: Number(r.cache_read_tokens ?? 0), outputTokens: Number(r.output_tokens ?? 0),
+});
+
 export const usage: UsageRepo = {
   async record(tenantId, v, at = new Date()) {
     const period = usagePeriod(at);
@@ -46,9 +52,28 @@ export const usage: UsageRepo = {
          input_tokens = input_tokens + excluded.input_tokens, output_tokens = output_tokens + excluded.output_tokens,
          updated_at = excluded.updated_at`
     ).run(tenantId, period, nonNeg(v.requests ?? 1), nonNeg(v.inputTokens), nonNeg(v.outputTokens), nowIso());
+    // Per model AFTER the total (the caps read the total). Offline / unknown calls have no model row.
+    const model = normalizeModel(v.model);
+    if (model) {
+      const c = splitInput(v.inputTokens, v.cacheWriteTokens, v.cacheReadTokens);
+      db().prepare(
+        `INSERT INTO ai_usage_models (tenant_id, period, model, requests, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(tenant_id, period, model) DO UPDATE SET requests = requests + excluded.requests,
+           input_tokens = input_tokens + excluded.input_tokens, cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,
+           cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens, output_tokens = output_tokens + excluded.output_tokens,
+           updated_at = excluded.updated_at`
+      ).run(tenantId, period, model, nonNeg(v.requests ?? 1), c.input, c.cacheWrite, c.cacheRead, nonNeg(v.outputTokens), nowIso());
+    }
     return readUsage(tenantId, period);
   },
   async get(tenantId, period = usagePeriod()) { return readUsage(tenantId, period); },
+  async byModel(tenantId, period = usagePeriod()) {
+    return (db().prepare(
+      `SELECT model, requests, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens FROM ai_usage_models
+       WHERE tenant_id=? AND period=? ORDER BY model`
+    ).all(tenantId, period) as Row[]).map(mapModelUsage);
+  },
   async remaining(tenantId, now = new Date()) {
     const t = db().prepare("SELECT ai_monthly_token_cap, status FROM tenants WHERE id = ?").get(tenantId) as Row | undefined;
     if (!t) return 0; // unknown tenant: no budget (fail closed)

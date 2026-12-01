@@ -3,7 +3,7 @@
 // NOTE: relative, type-only imports here (the CLI scripts load src/lib with Node's type stripping).
 import type { AgentSettings } from "../types";
 import { DataValidationError } from "./errors";
-import type { BrandSettings } from "./types";
+import type { BrandSettings, ModelPrice } from "./types";
 
 // ---------- brand (white-label) ----------
 export const BRAND_DEFAULTS = { primaryColor: "#D11C7F", accentColor: "#16133D", menuBgColor: "#FFFFFF", headingFont: "brand" } as const;
@@ -61,6 +61,43 @@ export const clampCrossSell = (n: unknown) => Math.min(3, Math.max(0, Math.round
 /** First day of the month of `at` (UTC), as "YYYY-MM-01" (Supabase ai_usage.period is a date). */
 export const usagePeriod = (at: Date = new Date()) => `${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, "0")}-01`;
 export const nonNeg = (n: unknown) => Math.max(0, Math.floor(Number(n) || 0));
+
+// ---------- AI usage per model / price list ----------
+export const MODEL_RE = /^[a-z0-9][a-z0-9.-]{0,63}$/;
+/** Models that are never metered per model (no paid call, or the provider did not say which model answered). */
+const UNMETERED_MODELS = new Set(["offline", "unknown", ""]);
+/**
+ * The model key stored in ai_usage_models: lower case, without a "-YYYYMMDD" date suffix; "other" when it does not
+ * look like a model id. null = do not meter per model (offline / unknown / none).
+ */
+export function normalizeModel(model: unknown): string | null {
+  if (typeof model !== "string") return null;
+  const m = model.trim().toLowerCase().replace(/-\d{8}$/, "");
+  if (UNMETERED_MODELS.has(m)) return null;
+  return MODEL_RE.test(m) ? m : "other";
+}
+/** Splits a call's total input into [uncached, cacheWrite, cacheRead]; uncached never negative. */
+export function splitInput(total: unknown, cacheWrite: unknown, cacheRead: unknown): { input: number; cacheWrite: number; cacheRead: number } {
+  const cw = nonNeg(cacheWrite), cr = nonNeg(cacheRead);
+  return { input: Math.max(0, nonNeg(total) - cw - cr), cacheWrite: cw, cacheRead: cr };
+}
+/** Same rules as the CHECK constraints of public.ai_model_prices (prices 0..1000, at most 4 decimals). */
+export function validateModelPrice(p: ModelPrice): ModelPrice {
+  if (typeof p.model !== "string" || !MODEL_RE.test(p.model)) throw new DataValidationError("model");
+  if (typeof p.label !== "string" || p.label.length > 80) throw new DataValidationError("label");
+  for (const k of ["inputPerMtok", "cacheWritePerMtok", "cacheReadPerMtok", "outputPerMtok"] as const) {
+    const n = p[k];
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n > 1000 || Math.abs(n * 1e4 - Math.round(n * 1e4)) > 1e-6) throw new DataValidationError(k);
+  }
+  return { ...p, label: p.label.trim() };
+}
+/** Official list prices read on 2026-11-30 (https://platform.claude.com/docs/en/about-claude/pricing). Seeds SQLite and the fake; the migration has the same rows. */
+export const DEFAULT_MODEL_PRICES: readonly ModelPrice[] = [
+  { model: "claude-haiku-5-5", label: "Claude Haiku 5.5", inputPerMtok: 0.1, cacheWritePerMtok: 0.125, cacheReadPerMtok: 0.01, outputPerMtok: 0.5 },
+  { model: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", inputPerMtok: 2, cacheWritePerMtok: 2.5, cacheReadPerMtok: 0.1, outputPerMtok: 10 },
+  { model: "claude-opus-5-5", label: "Claude Opus 5.5", inputPerMtok: 4, cacheWritePerMtok: 5, cacheReadPerMtok: 0.2, outputPerMtok: 20 },
+  { model: "claude-fable-5-2", label: "Claude Fable 5.2", inputPerMtok: 8, cacheWritePerMtok: 10, cacheReadPerMtok: 0.2, outputPerMtok: 40 },
+];
 
 /** cap - used, never negative (usage.remaining in both backends). */
 export const tokensRemaining = (cap: unknown, inputTokens: unknown, outputTokens: unknown): number =>

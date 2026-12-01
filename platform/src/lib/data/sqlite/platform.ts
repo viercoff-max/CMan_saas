@@ -1,9 +1,11 @@
 // Platform console (SQLite). CROSS-TENANT by design: only lib/platform/* calls it, after
 // platformAdmins.isPlatformAdmin(userId). Same results as the Supabase RPCs (20261123100000_platform_console.sql).
-import { aiDayKey, AI_DAY_UNIT_TOKENS, assertLiftReason, auditArgs, normalizeTenantPatch, statsDays, utcDays } from "../platform-rules";
-import { AUDIT_GLOBAL_TENANT, type PlatformRepo, type TenantInfo, type TenantPlan, type TenantStatus } from "../types";
+import { aiDayKey, AI_DAY_UNIT_TOKENS, assertLiftReason, auditArgs, normalizeTenantPatch, statsDays, usageMonths, utcDays } from "../platform-rules";
+import { validateModelPrice } from "../rules";
+import { AUDIT_GLOBAL_TENANT, type AiUsageMonth, type ModelPrice, type PlatformRepo, type TenantInfo, type TenantPlan, type TenantStatus } from "../types";
 import { newId } from "../../ids";
 import { db, json, tx, type Row } from "./conn";
+import { mapModelUsage } from "./ops";
 import { sqliteIso } from "./people";
 
 const n = (v: unknown) => Number(v ?? 0) || 0;
@@ -104,5 +106,33 @@ export const platform: PlatformRepo = {
   async aiReservedToday(now = new Date()) {
     const r = db().prepare("SELECT count FROM rate_limits WHERE key = ?").get(aiDayKey(now)) as Row | undefined;
     return r ? n(r.count) * AI_DAY_UNIT_TOKENS : 0;
+  },
+  async aiUsage(q = {}) {
+    const periods = usageMonths(q.now ?? new Date(), q.months);
+    const t = q.tenantId ?? null;
+    const d = db();
+    return periods.map((period): AiUsageMonth => {
+      const u = d.prepare("SELECT COALESCE(SUM(requests), 0) r, COALESCE(SUM(input_tokens), 0) i, COALESCE(SUM(output_tokens), 0) o FROM ai_usage WHERE period = ? AND (? IS NULL OR tenant_id = ?)").get(period, t, t) as Row;
+      const models = (d.prepare(`SELECT model, SUM(requests) requests, SUM(input_tokens) input_tokens, SUM(cache_write_tokens) cache_write_tokens,
+          SUM(cache_read_tokens) cache_read_tokens, SUM(output_tokens) output_tokens
+        FROM ai_usage_models WHERE period = ? AND (? IS NULL OR tenant_id = ?) GROUP BY model ORDER BY model`).all(period, t, t) as Row[]).map(mapModelUsage);
+      return { period, total: { requests: n(u.r), inputTokens: n(u.i), outputTokens: n(u.o) }, models };
+    });
+  },
+  async modelPrices() {
+    return (db().prepare("SELECT model, label, input_per_mtok, cache_write_per_mtok, cache_read_per_mtok, output_per_mtok FROM ai_model_prices ORDER BY model").all() as Row[])
+      .map((r): ModelPrice => ({
+        model: String(r.model), label: String(r.label ?? ""), inputPerMtok: Number(r.input_per_mtok), cacheWritePerMtok: Number(r.cache_write_per_mtok),
+        cacheReadPerMtok: Number(r.cache_read_per_mtok), outputPerMtok: Number(r.output_per_mtok),
+      }));
+  },
+  async setModelPrice(p, updatedBy) {
+    const v = validateModelPrice(p);
+    db().prepare(
+      `INSERT INTO ai_model_prices (model, label, input_per_mtok, cache_write_per_mtok, cache_read_per_mtok, output_per_mtok, updated_at, updated_by)
+       VALUES (?,?,?,?,?,?,datetime('now'),?)
+       ON CONFLICT(model) DO UPDATE SET label = excluded.label, input_per_mtok = excluded.input_per_mtok, cache_write_per_mtok = excluded.cache_write_per_mtok,
+         cache_read_per_mtok = excluded.cache_read_per_mtok, output_per_mtok = excluded.output_per_mtok, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+    ).run(v.model, v.label, v.inputPerMtok, v.cacheWritePerMtok, v.cacheReadPerMtok, v.outputPerMtok, updatedBy.slice(0, 80));
   },
 };

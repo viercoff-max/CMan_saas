@@ -71,7 +71,7 @@ export function defineDataStoreContract(t: ContractTarget): void {
         await data.channels.save(B, "whatsapp", { status: "connected", publicInfo: { externalId: `phone-${B}` } });
         await data.secrets.set(B, "channel", "whatsapp", { accessToken: "EAAG-B" });
         await data.audit.log(B, "user-b", "test.action", "detail-b");
-        await data.usage.record(B, { inputTokens: 100, outputTokens: 50 });
+        await data.usage.record(B, { inputTokens: 100, outputTokens: 50, model: "claude-haiku-5-5", cacheReadTokens: 30 });
         await data.limiter.recordLookupFailure(B, "order-hash-b", "email-hash-b", Date.now(), 0);
       });
 
@@ -127,6 +127,13 @@ export function defineDataStoreContract(t: ContractTarget): void {
         expect((await data.usage.get(A)).inputTokens).toBe(0);
         expect(await data.usage.remaining(A)).toBe(CAP()); // B's 150 tokens never count against A's budget
         expect(await data.usage.remaining(B)).toBe(CAP() - 150);
+        // Per model (phase A): A sees none of B's model rows, in the tenant repo or in the platform read filtered to A.
+        expect(await data.usage.byModel(A)).toEqual([]);
+        expect(await data.usage.byModel(B)).toEqual([{ model: "claude-haiku-5-5", requests: 1, inputTokens: 70, cacheWriteTokens: 0, cacheReadTokens: 30, outputTokens: 50 }]);
+        const aMonth = (await data.platform.aiUsage({ tenantId: A, months: 1 }))[0];
+        expect(aMonth.models).toEqual([]);
+        expect(aMonth.total).toEqual({ requests: 0, inputTokens: 0, outputTokens: 0 });
+        expect((await data.platform.aiUsage({ tenantId: B, months: 1 }))[0].models).toEqual([expect.objectContaining({ model: "claude-haiku-5-5", inputTokens: 70, cacheReadTokens: 30 })]);
         expect(await data.limiter.countLookupFailures(A, 0)).toBe(0);
         expect(await data.limiter.countLookupFailures(A, 0, { orderHash: "order-hash-b" })).toBe(0);
         expect(await data.retention.findCustomerConversations(A, "whatsapp", "5215500000000")).toEqual([]);
@@ -936,6 +943,67 @@ export function defineDataStoreContract(t: ContractTarget): void {
         expect(await data.usage.get(T, "2026-11-01")).toMatchObject({ requests: 2, inputTokens: 200 });
         expect(await data.usage.get(T, "2026-12-01")).toMatchObject({ requests: 1, inputTokens: 5, outputTokens: 0 });
         expect(await data.usage.record(T, { inputTokens: -50 }, new Date("2026-12-02T00:00:00Z"))).toMatchObject({ inputTokens: 5 });
+      });
+
+      it("AI usage per model: split cache, normalised model keys, offline/unknown not stored, total unchanged", async () => {
+        const T = await newTenant("mdl");
+        const at = new Date("2026-11-10T10:00:00Z");
+        // input 1000 total = 600 uncached + 100 cache write + 300 cache read.
+        const r = await data.usage.record(T, { inputTokens: 1000, outputTokens: 50, model: "Claude-Haiku-5-5-20261001", cacheWriteTokens: 100, cacheReadTokens: 300 }, at);
+        expect(r).toMatchObject({ requests: 1, inputTokens: 1000, outputTokens: 50 }); // the cap keeps counting the TOTAL
+        await data.usage.record(T, { inputTokens: 10, outputTokens: 5, model: "claude-haiku-5-5" }, at);
+        await data.usage.record(T, { inputTokens: 200, outputTokens: 20, model: "claude-sonnet-5-5" }, at);
+        await data.usage.record(T, { inputTokens: 7, outputTokens: 1, model: "offline" }, at);
+        await data.usage.record(T, { inputTokens: 8, outputTokens: 1, model: "unknown" }, at);
+        await data.usage.record(T, { inputTokens: 9, outputTokens: 1 }, at);
+        await data.usage.record(T, { inputTokens: 3, outputTokens: 1, model: "Weird Model!" }, at);
+        await data.usage.record(T, { inputTokens: 5, outputTokens: 1, model: "claude-haiku-5-5", cacheReadTokens: 50 }, at); // cache > total: uncached never negative
+        await data.usage.record(T, { inputTokens: 40, outputTokens: 4, model: "claude-haiku-5-5" }, new Date("2026-12-02T00:00:00Z")); // other month
+        expect(await data.usage.get(T, "2026-11-01")).toMatchObject({ requests: 8, inputTokens: 1000 + 10 + 200 + 7 + 8 + 9 + 3 + 5 });
+        expect(await data.usage.byModel(T, "2026-11-01")).toEqual([
+          { model: "claude-haiku-5-5", requests: 3, inputTokens: 600 + 10 + 0, cacheWriteTokens: 100, cacheReadTokens: 300 + 50, outputTokens: 56 },
+          { model: "claude-sonnet-5-5", requests: 1, inputTokens: 200, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 20 },
+          { model: "other", requests: 1, inputTokens: 3, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 1 },
+        ]);
+        expect(await data.usage.byModel(T, "2026-12-01")).toHaveLength(1);
+        expect(await data.usage.byModel(T, "2001-01-01")).toEqual([]);
+      });
+
+      it("platform.aiUsage: last months oldest first, per model and total, clamped to 1..12", async () => {
+        const T = await newTenant("aiu");
+        await data.usage.record(T, { inputTokens: 100, outputTokens: 10, model: "claude-haiku-5-5" }, new Date("2026-09-15T00:00:00Z"));
+        await data.usage.record(T, { inputTokens: 50, outputTokens: 5 }, new Date("2026-09-16T00:00:00Z")); // no model: only in the total
+        await data.usage.record(T, { inputTokens: 300, outputTokens: 30, model: "claude-opus-5-5", cacheWriteTokens: 100 }, new Date("2026-11-02T00:00:00Z"));
+        const now = new Date("2026-11-30T12:00:00Z");
+        const m = await data.platform.aiUsage({ tenantId: T, now, months: 4 });
+        expect(m.map((x) => x.period)).toEqual(["2026-08-01", "2026-09-01", "2026-10-01", "2026-11-01"]);
+        expect(m[0]).toMatchObject({ total: { requests: 0, inputTokens: 0, outputTokens: 0 }, models: [] });
+        expect(m[1].total).toEqual({ requests: 2, inputTokens: 150, outputTokens: 15 });
+        expect(m[1].models).toEqual([{ model: "claude-haiku-5-5", requests: 1, inputTokens: 100, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 10 }]);
+        expect(m[3].models).toEqual([{ model: "claude-opus-5-5", requests: 1, inputTokens: 200, cacheWriteTokens: 100, cacheReadTokens: 0, outputTokens: 30 }]);
+        expect(await data.platform.aiUsage({ tenantId: T, now, months: 99 })).toHaveLength(12);
+        expect(await data.platform.aiUsage({ tenantId: T, now, months: 0 })).toHaveLength(1);
+        expect(await data.platform.aiUsage({ now })).toHaveLength(6);
+        // Another business never shows up in a business-filtered read.
+        const U = await newTenant("aiu2");
+        await data.usage.record(U, { inputTokens: 1, outputTokens: 1, model: "claude-haiku-5-5" }, new Date("2026-11-03T00:00:00Z"));
+        expect((await data.platform.aiUsage({ tenantId: T, now, months: 1 }))[0].models).toHaveLength(1);
+        expect((await data.platform.aiUsage({ tenantId: U, now, months: 1 }))[0].models[0]).toMatchObject({ model: "claude-haiku-5-5", requests: 1, inputTokens: 1 });
+      });
+
+      it("model price list: seeded with the official prices, editable, validated like the CHECK constraints", async () => {
+        const seeded = await data.platform.modelPrices();
+        expect(seeded.map((p) => p.model)).toEqual(expect.arrayContaining(["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"]));
+        expect(seeded.find((p) => p.model === "claude-haiku-5-5")).toEqual({ model: "claude-haiku-5-5", label: "Claude Haiku 5.5", inputPerMtok: 0.1, cacheWritePerMtok: 0.125, cacheReadPerMtok: 0.01, outputPerMtok: 0.5 });
+        const id = `test-model-${Math.floor(Math.random() * 1e6)}`;
+        const price = { model: id, label: "Test", inputPerMtok: 1.5, cacheWritePerMtok: 1.875, cacheReadPerMtok: 0.15, outputPerMtok: 7.5 };
+        const actor = randomUUID();
+        await data.platform.setModelPrice(price, actor);
+        expect((await data.platform.modelPrices()).find((p) => p.model === id)).toEqual(price);
+        await data.platform.setModelPrice({ ...price, outputPerMtok: 9 }, actor); // upsert
+        expect((await data.platform.modelPrices()).filter((p) => p.model === id)).toEqual([{ ...price, outputPerMtok: 9 }]);
+        for (const bad of [{ model: "Bad Model" }, { model: "" }, { inputPerMtok: -1 }, { outputPerMtok: 1001 }, { cacheReadPerMtok: 0.00001 }, { cacheWritePerMtok: Number.NaN }, { label: "x".repeat(81) }])
+          await expect(data.platform.setModelPrice({ ...price, ...bad } as never, actor)).rejects.toBeInstanceOf(DataValidationError);
       });
 
       it("audit log find / list / deleteByActor", async () => {

@@ -1,8 +1,9 @@
 // Platform console (Supabase). CROSS-TENANT by design: only lib/platform/* calls it, after
 // platformAdmins.isPlatformAdmin(userId). Counts come from one RPC (migration 20261123100000_platform_console.sql,
 // service_role only); the legal-hold lift is an RPC too (atomic with its audit row).
-import { aiDayKey, AI_DAY_UNIT_TOKENS, assertLiftReason, auditArgs, emptyPlatformStats, normalizeTenantPatch, statsDays } from "../platform-rules";
-import type { PlatformRepo, PlatformStats } from "../types";
+import { aiDayKey, AI_DAY_UNIT_TOKENS, assertLiftReason, auditArgs, emptyPlatformStats, normalizeTenantPatch, statsDays, usageMonths } from "../platform-rules";
+import { validateModelPrice } from "../rules";
+import type { AiUsageMonth, ModelPrice, PlatformRepo, PlatformStats } from "../types";
 import { isUuid, type Db } from "./client";
 import { escapeLike, isoOr, mapTenant, obj, one, rows, run, TENANT_COLUMNS } from "./map";
 
@@ -87,6 +88,40 @@ export function platformRepo(db: Db): PlatformRepo {
     async aiReservedToday(now = new Date()) {
       const r = await one(db.from("rate_limits").select("count").eq("key", aiDayKey(now)).maybeSingle(), "platform.aiReservedToday");
       return r ? num(r.count) * AI_DAY_UNIT_TOKENS : 0;
+    },
+    async aiUsage(q = {}) {
+      const periods = usageMonths(q.now ?? new Date(), q.months);
+      if (q.tenantId !== undefined && !isUuid(q.tenantId)) {
+        return periods.map((period): AiUsageMonth => ({ period, total: { requests: 0, inputTokens: 0, outputTokens: 0 }, models: [] }));
+      }
+      const res = await run(db.rpc("platform_ai_usage", {
+        p_now: (q.now ?? new Date()).toISOString(), p_months: periods.length, p_tenant: q.tenantId ?? null,
+      }), "platform.aiUsage");
+      return list(res.data).map((m): AiUsageMonth => {
+        const t = obj(m.total);
+        return {
+          period: String(m.period ?? ""), total: { requests: num(t.requests), inputTokens: num(t.input), outputTokens: num(t.output) },
+          models: list(m.models).map((x) => ({
+            model: String(x.model ?? ""), requests: num(x.requests), inputTokens: num(x.input), cacheWriteTokens: num(x.cache_write),
+            cacheReadTokens: num(x.cache_read), outputTokens: num(x.output),
+          })),
+        };
+      });
+    },
+    async modelPrices() {
+      const rs = await rows(db.from("ai_model_prices").select("model, label, input_per_mtok, cache_write_per_mtok, cache_read_per_mtok, output_per_mtok").order("model"), "platform.modelPrices");
+      return rs.map((r): ModelPrice => ({
+        model: String(r.model), label: String(r.label ?? ""), inputPerMtok: num(r.input_per_mtok), cacheWritePerMtok: num(r.cache_write_per_mtok),
+        cacheReadPerMtok: num(r.cache_read_per_mtok), outputPerMtok: num(r.output_per_mtok),
+      }));
+    },
+    async setModelPrice(p, updatedBy) {
+      const v = validateModelPrice(p);
+      await run(db.from("ai_model_prices").upsert({
+        model: v.model, label: v.label, input_per_mtok: v.inputPerMtok, cache_write_per_mtok: v.cacheWritePerMtok,
+        cache_read_per_mtok: v.cacheReadPerMtok, output_per_mtok: v.outputPerMtok, updated_at: new Date().toISOString(),
+        updated_by: isUuid(updatedBy) ? updatedBy : null,
+      }, { onConflict: "model" }), "platform.setModelPrice");
     },
   };
 }

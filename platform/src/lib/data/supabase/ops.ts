@@ -2,8 +2,8 @@
 // The limiter API speaks epoch ms; engine_lookup_failures.at / engine_inbound_log.at / login_attempts.at are
 // timestamptz (converted with msToIso). rate_limits.window_start is a bigint of epoch ms (as in SQLite).
 // Counters that must be atomic use RPCs (usage_add, rate_limit_hit: migration 20261120100000_server_rpc_counters).
-import { nonNeg, tokensRemaining, usagePeriod } from "../rules";
-import { AUDIT_GLOBAL_TENANT, type AuditQuery, type AuditRepo, type LimiterRepo, type RateLimitsRepo, type UsageRepo } from "../types";
+import { nonNeg, normalizeModel, splitInput, tokensRemaining, usagePeriod } from "../rules";
+import { AUDIT_GLOBAL_TENANT, type AuditQuery, type AuditRepo, type LimiterRepo, type ModelUsageRow, type RateLimitsRepo, type UsageRepo } from "../types";
 import { scoped, type Db, type Query, type Scoped } from "./client";
 import { allRows, cap, count, isoOr, mapUsage, msToIso, obj, one, rows, run } from "./map";
 
@@ -41,6 +41,12 @@ export function auditRepo(db: Db): AuditRepo {
 const readUsage = async (s: Scoped, period: string) =>
   mapUsage(s.tenantId, period, await one(s.from("ai_usage").select("requests, input_tokens, output_tokens").eq("period", period).maybeSingle(), "usage.get"));
 
+/** ai_usage_models row -> ModelUsageRow. */
+export const mapModelUsage = (r: Record<string, unknown>): ModelUsageRow => ({
+  model: String(r.model ?? ""), requests: Number(r.requests ?? 0), inputTokens: Number(r.input_tokens ?? 0),
+  cacheWriteTokens: Number(r.cache_write_tokens ?? 0), cacheReadTokens: Number(r.cache_read_tokens ?? 0), outputTokens: Number(r.output_tokens ?? 0),
+});
+
 export function usageRepo(db: Db): UsageRepo {
   return {
     async record(tenantId, v, at = new Date()) {
@@ -49,9 +55,23 @@ export function usageRepo(db: Db): UsageRepo {
       const r = obj((await run(s.rpc("usage_add", {
         p_period: period, p_requests: nonNeg(v.requests ?? 1), p_input_tokens: nonNeg(v.inputTokens), p_output_tokens: nonNeg(v.outputTokens),
       }), "usage.record")).data);
+      // Per model AFTER the total (the caps read the total). Offline / unknown calls have no model row.
+      const model = normalizeModel(v.model);
+      if (model) {
+        const c = splitInput(v.inputTokens, v.cacheWriteTokens, v.cacheReadTokens);
+        await run(s.rpc("usage_add_model", {
+          p_period: period, p_model: model, p_requests: nonNeg(v.requests ?? 1), p_input: c.input, p_cache_write: c.cacheWrite,
+          p_cache_read: c.cacheRead, p_output: nonNeg(v.outputTokens),
+        }), "usage.recordModel");
+      }
       return mapUsage(s.tenantId, period, r);
     },
     async get(tenantId, period = usagePeriod()) { return readUsage(scoped(db, tenantId), period); },
+    async byModel(tenantId, period = usagePeriod()) {
+      const rs = await rows(scoped(db, tenantId).from("ai_usage_models")
+        .select("model, requests, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens").eq("period", period).order("model"), "usage.byModel");
+      return rs.map(mapModelUsage);
+    },
     async remaining(tenantId, now = new Date()) {
       const s = scoped(db, tenantId);
       const t = await one(db.from("tenants").select("ai_monthly_token_cap, status").eq("id", s.tenantId).maybeSingle(), "usage.remaining");
