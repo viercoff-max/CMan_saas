@@ -12,6 +12,7 @@ import { Privacy } from "../parts";
 export const dynamic = "force-dynamic";
 
 const STATUS_TONE = { active: "good", suspended: "bad", deleted: "neutral" } as const;
+const SUB_TONE = { active: "good", trialing: "info", past_due: "warn", canceled: "neutral", unpaid: "bad", incomplete: "warn", incomplete_expired: "bad", paused: "neutral" } as const;
 const BAR = { ok: "bg-brand", high: "bg-amber-500", full: "bg-red-600" } as const;
 
 function href(q: string, filter: TenantFilter, plan: PlanFilter, page = 1) {
@@ -117,6 +118,7 @@ export default async function PlatformTenantsPage({ searchParams }: { searchPara
                       <span className="flex flex-wrap gap-1">
                         <Badge tone={STATUS_TONE[x.status] ?? "neutral"}>{t(`st.${x.status}`)}</Badge>
                         {x.demo && <Badge tone="info">{t("tn.demo")}</Badge>}
+                        {x.sub && <Badge tone={SUB_TONE[x.sub.status]}>{t(`sub.st.${x.sub.status}`)}</Badge>}
                         {x.aiPct >= 100 && <Badge tone="warn">{ta("admin.capReached")}</Badge>}
                       </span>
                     </td>

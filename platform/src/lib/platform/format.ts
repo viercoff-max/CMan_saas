@@ -1,5 +1,6 @@
 // Pure formatting for the platform console (server pages and client parts). No data access.
 import type { Locale } from "../i18n-shared";
+import { formatMoney } from "../billing/format";
 import { compactNumber } from "./admin";
 
 export type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -66,6 +67,12 @@ export function describeEvent(action: string, detail: string, t: T): string {
     }
     case "platform.legal_hold.lifted": d = t(`lr.${b}`); break;
     case "platform.price.updated": d = describePriceChange(detail, t); break;
+    case "platform.billing.offer_created": {
+      // detail: amount=<centavos>;currency=<iso>. Anything else is dropped.
+      const m = /^amount=(\d{1,9});currency=([a-z]{3})$/.exec(detail);
+      d = m ? formatMoney(Number(m[1]), m[2], "es") /* es-MX and en-US group and decimals alike */ : "";
+      break;
+    }
   }
   return has(`ev.${action}`) ? t(`ev.${action}`, { d }) : t("ev.other", { a: action });
 }

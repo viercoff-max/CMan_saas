@@ -9,6 +9,7 @@ import { consoleDict } from "@/lib/platform/console-dict";
 import { formatUsd } from "@/lib/platform/ai-cost";
 import { ago, intlLocale } from "@/lib/platform/format";
 import { AiCostsSection } from "./ai-costs";
+import { formatMoney } from "@/lib/billing/format";
 import { DayBars, Kpi, Privacy, UsageBar } from "./parts";
 
 export const dynamic = "force-dynamic";
@@ -56,6 +57,15 @@ export default async function PlatformOverviewPage({ searchParams }: { searchPar
         <Kpi label={t("ov.kpiUrgent")} value={nf.format(s.urgent)} tone={s.urgent > 0 ? "bad" : undefined}
           hint={s.urgent > 0 ? t("ov.kpiUrgentHint", { n: s.urgentTenants, ago: ago(s.oldestUrgentAt, now, t) }) : `${t("ov.kpiUrgentNone")} · ${t("ov.kpiWaitingHint", { n: s.waiting })}`} />
       </section>
+
+      {v.billing && (
+        <section className="mb-4 grid gap-4 sm:grid-cols-3" data-testid="billing-kpis">
+          <Kpi label={t("ov.kpiMrr")} value={formatMoney(v.billing.mrr, "mxn", locale)} hint={t("ov.kpiMrrHint") + (v.billing.otherCurrency ? ` · ${t("ov.mrrOther", { n: v.billing.otherCurrency })}` : "")} />
+          <Kpi label={t("ov.kpiPaying")} value={nf.format(v.billing.paying)} hint={t("ov.kpiPayingHint")} />
+          <Kpi label={t("ov.kpiPastDue")} value={nf.format(v.billing.pastDue)} tone={v.billing.pastDue > 0 ? "warn" : undefined}
+            hint={v.billing.pastDue > 0 ? t("ov.kpiPastDueHint") : t("ov.kpiPastDueNone")} />
+        </section>
+      )}
 
       <section className="mb-4 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
         <Card>

@@ -3,16 +3,18 @@
 // anyone else) BEFORE any cross-tenant read or write. Counts and configuration only: never message text, customer
 // names or contact data of a business's customers. Every write leaves an audit row (codes only, no free text).
 import { getData } from "../data";
+import { cancelBusinessOffer, createBusinessOffer, pesosToCents } from "../billing/offers";
+import { billingEnabled, businessProductId, stripeMode } from "../billing/stripe";
 import { DataValidationError } from "../data/errors";
 import {
-  AUDIT_GLOBAL_TENANT, LEGAL_HOLD_LIFT_REASONS, type LeadStatus, type LegalHoldRow, type Member, type ModelPrice, type PlatformAdminRow,
-  type PlatformAuditRow, type PlatformStats, type SalesLead, type TenantInfo, type TenantOverview, type TenantPlan,
+  AUDIT_GLOBAL_TENANT, LEGAL_HOLD_LIFT_REASONS, type BillingOffer, type LeadStatus, type LegalHoldRow, type Member, type ModelPrice, type PlatformAdminRow,
+  type PlatformAuditRow, type PlatformStats, type SalesLead, type SubscriptionStatus, type TaxInfo, type TenantBilling, type TenantInfo, type TenantOverview, type TenantPlan,
 } from "../data/types";
 import { hashKey, hit } from "../security/rate-limit";
 import { platformDailyCap } from "../engine/spend";
 import { deleteDemoBusiness } from "../demo/business";
 import { legalHoldMaskDays, outboxRetentionDays, retentionDays, salesLeadRetentionDays } from "../retention";
-import { isLeadStatus, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS, validateModelPrice } from "../data/rules";
+import { hasLiveSubscription, isLeadStatus, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS, validateModelPrice } from "../data/rules";
 import { selectProvider, type Provider } from "../engine/llm";
 import { aiPercent, parsePlatformQuery, recordPlatformView, requirePlatformAdmin, type PlatformAdmin } from "./admin";
 import { buildPriceBook, costOf, forecast, newestPriceDate, priceMonth, projectMonth, type Forecast, type MonthCost, type PriceBook } from "./ai-cost";
@@ -26,7 +28,7 @@ const MAX_TENANTS = 1000;
 
 // ---------------------------------------------------------------- pure helpers
 
-export const TENANT_FILTERS = ["all", "active", "suspended", "demo", "inactive", "near_cap"] as const;
+export const TENANT_FILTERS = ["all", "active", "suspended", "demo", "inactive", "near_cap", "paying", "past_due"] as const;
 export type TenantFilter = (typeof TENANT_FILTERS)[number];
 export const parseFilter = (v: unknown): TenantFilter =>
   (TENANT_FILTERS as readonly string[]).includes(String(v)) ? (v as TenantFilter) : "all";
@@ -36,7 +38,9 @@ export const PLAN_FILTERS = ["all", "free", "pro", "business"] as const;
 export type PlanFilter = (typeof PLAN_FILTERS)[number];
 export const parsePlan = (v: unknown): PlanFilter => (typeof v === "string" && (PLAN_FILTERS as readonly string[]).includes(v) ? (v as PlanFilter) : "all");
 
-export interface TenantRow extends TenantOverview { demo: boolean; lastActivityAt: string | null; aiPct: number }
+/** The subscription of a business (Stripe): only filled while billing is configured. Never the Stripe ids. */
+export interface SubInfo { status: SubscriptionStatus; plan: "pro" | "business" | null; amount: number | null; currency: string | null }
+export interface TenantRow extends TenantOverview { demo: boolean; lastActivityAt: string | null; aiPct: number; sub?: SubInfo | null }
 
 /** No real-customer message in INACTIVE_DAYS days, and the business is older than that. */
 export function isInactive(t: Pick<TenantRow, "lastActivityAt" | "createdAt">, now: Date): boolean {
@@ -54,6 +58,8 @@ export function matchesFilter(t: TenantRow, f: TenantFilter, now: Date): boolean
     case "demo": return t.demo;
     case "inactive": return t.status === "active" && isInactive(t, now);
     case "near_cap": return t.aiPct >= NEAR_CAP_PCT;
+    case "paying": return t.sub?.status === "active" || t.sub?.status === "trialing";
+    case "past_due": return t.sub?.status === "past_due";
     default: return t.status !== "deleted";
   }
 }
@@ -88,6 +94,24 @@ export function buildAlerts(rows: TenantRow[], stats: Pick<PlatformStats, "chann
   return out.sort((a, b) => rank[a.severity] - rank[b.severity]).slice(0, 20);
 }
 
+/** Console billing numbers. Amounts are centavos; only MXN subscriptions are added up (others are counted apart). */
+export interface BillingSummary { mrr: number; paying: number; pastDue: number; otherCurrency: number }
+/**
+ * MRR = the monthly amount of subscriptions that are `active` (a `past_due` one is listed apart as "pago pendiente" and a
+ * `trialing` one has not paid yet). Pure: tested without a database.
+ */
+export function summarizeBilling(subs: { status: SubscriptionStatus | null; amount: number | null; currency: string | null }[]): BillingSummary {
+  const out: BillingSummary = { mrr: 0, paying: 0, pastDue: 0, otherCurrency: 0 };
+  for (const x of subs) {
+    if (x.status === "past_due") out.pastDue++;
+    if (x.status !== "active") continue;
+    out.paying++;
+    if ((x.currency ?? "mxn") === "mxn") out.mrr += Math.max(0, x.amount ?? 0);
+    else out.otherCurrency++;
+  }
+  return out;
+}
+
 // Cost and forecast formulas live in ./ai-cost.ts (pure, tested): one formula for every screen.
 
 // ---------------------------------------------------------------- loaders (admin only)
@@ -105,7 +129,12 @@ async function allTenantRows(now: Date): Promise<{ rows: TenantRow[]; stats: Pla
   }
   const demo = new Set(demoIds);
   const last = new Map(stats.activity.map((a) => [a.tenantId, a.lastMessageAt]));
-  const rows = items.map((t) => ({ ...t, demo: demo.has(t.id), lastActivityAt: last.get(t.id) ?? null, aiPct: aiPercent(t) }));
+  // Subscriptions are read only when Stripe is configured (and never take the console down if the table is missing).
+  const subs = billingEnabled() ? new Map(((await safe(() => data.billing.listSubscribed())) ?? []).map((b) => [b.tenantId, b])) : new Map<string, TenantBilling>();
+  const rows = items.map((t): TenantRow => {
+    const b = subs.get(t.id);
+    return { ...t, demo: demo.has(t.id), lastActivityAt: last.get(t.id) ?? null, aiPct: aiPercent(t), sub: b?.status ? { status: b.status, plan: b.plan, amount: b.amount, currency: b.currency } : null };
+  });
   return { rows, stats, period };
 }
 
@@ -153,6 +182,8 @@ export interface OverviewView {
   /** Per model and per month cost + forecast (null: could not be read). */
   ai: AiView | null;
   alerts: Alert[];
+  /** Subscriptions (MRR, paying, past due). null while Stripe is not configured. */
+  billing: BillingSummary | null;
 }
 
 export async function loadOverview(sp: Record<string, string | string[] | undefined>, now = new Date()): Promise<OverviewView> {
@@ -173,6 +204,7 @@ export async function loadOverview(sp: Record<string, string | string[] | undefi
     aiTodayTokens: await getData().platform.aiReservedToday(now), aiDailyCap: platformDailyCap(),
     costMonth, costProjection: ai ? ai.forecast.close : projectMonth(costMonth, now),
     alerts: buildAlerts(rows, stats, now),
+    billing: billingEnabled() ? summarizeBilling(rows.map((r) => r.sub ?? { status: null, amount: null, currency: null })) : null,
   };
 }
 
@@ -210,6 +242,19 @@ export interface TenantDetailView {
   costMonth: number;
   /** This business's usage of the current month by model, priced (null: could not be read). Only this tenant's rows. */
   ai: AiView | null;
+  /** Subscription, quote and fiscal data of this business. null while Stripe is not configured. */
+  billing: TenantBillingView | null;
+}
+export interface TenantBillingView {
+  subscription: TenantBilling | null; offer: BillingOffer | null;
+  /** Fiscal data for the CFDI (personal data: only platform admins see it, never logged). */
+  tax: TaxInfo | null;
+  /** Link to the customer in Stripe's dashboard, or null when there is no customer yet. */
+  stripeUrl: string | null;
+  /** A live subscription controls the plan: the manual plan change is blocked. */
+  planLocked: boolean;
+  /** STRIPE_BUSINESS_PRODUCT_ID is set, so a quote can be created. */
+  canQuote: boolean;
 }
 
 /** null = no such tenant (the page shows a 404). */
@@ -221,6 +266,7 @@ export async function loadTenantDetail(tenantId: string, now = new Date()): Prom
   const { rows } = await allTenantRows(now);
   const tenant = rows.find((r) => r.id === base.id);
   if (!tenant) return null;
+  const billing = await loadTenantBilling(tenant.id);
   const [stats, members, holds, log, ai] = await Promise.all([
     data.platform.stats({ now, days: 14, tenantId: tenant.id }),
     data.members.list(tenant.id).catch(() => [] as Member[]),
@@ -229,11 +275,29 @@ export async function loadTenantDetail(tenantId: string, now = new Date()): Prom
     loadAi(now, 1, tenant.id),
   ]);
   return {
-    admin, tenant, stats, holds, log, ai,
+    admin, tenant, stats, holds, log, ai, billing,
     // The owner's contact is the platform's own customer record (not an end customer's data).
     members: members.map((m) => ({ role: m.role, name: m.name, email: m.role === "owner" ? m.email : "" })),
     channels: stats.channels.map(({ channel, status }) => ({ channel, status })),
     costMonth: ai ? ai.current.cost : flatCost(stats.aiInputTokens, stats.aiOutputTokens),
+  };
+}
+
+/** Stripe's dashboard link to a customer ("/test" in test mode). */
+export function stripeCustomerUrl(customerId: string | null, mode: "test" | "live" | null): string | null {
+  if (!customerId || !mode || !/^cus_[A-Za-z0-9]+$/.test(customerId)) return null;
+  return `https://dashboard.stripe.com${mode === "test" ? "/test" : ""}/customers/${customerId}`;
+}
+
+async function loadTenantBilling(tenantId: string): Promise<TenantBillingView | null> {
+  if (!billingEnabled()) return null;
+  const data = getData();
+  const [subscription, offer, tax] = await Promise.all([
+    safe(() => data.billing.get(tenantId)), safe(() => data.billing.openOffer(tenantId)), safe(() => data.billing.getTaxInfo(tenantId)),
+  ]);
+  return {
+    subscription, offer, tax, stripeUrl: stripeCustomerUrl(subscription?.stripeCustomerId ?? null, stripeMode()),
+    planLocked: hasLiveSubscription(subscription?.status), canQuote: businessProductId() !== "",
   };
 }
 
@@ -275,7 +339,7 @@ export async function loadAuditLog(now = new Date()): Promise<AuditView> {
 // ---------------------------------------------------------------- settings (read-only)
 
 export type SettingState = "ok" | "missing" | "warn";
-export const INTEGRATION_KEYS = ["ai", "meta", "instagram", "shopify", "publicUrl", "unsigned", "email"] as const;
+export const INTEGRATION_KEYS = ["ai", "meta", "instagram", "shopify", "stripe", "publicUrl", "unsigned", "email"] as const;
 export interface IntegrationStatus { key: (typeof INTEGRATION_KEYS)[number]; state: SettingState }
 
 /** Whether each integration is configured. Booleans only: never a value, a prefix or a length of any secret. */
@@ -287,6 +351,8 @@ export function integrationStatus(env: Record<string, string | undefined> = proc
     { key: "meta", state: set("META_APP_SECRET") && set("META_VERIFY_TOKEN") ? "ok" : "missing" },
     { key: "instagram", state: set("META_IG_APP_SECRET") ? "ok" : "missing" },
     { key: "shopify", state: set("SHOPIFY_API_KEY") && set("SHOPIFY_API_SECRET") ? "ok" : "missing" },
+    // Off = "missing" (billing is optional). A key without the webhook secret or the Pro price is a half setup: "warn".
+    { key: "stripe", state: !set("STRIPE_SECRET_KEY") ? "missing" : set("STRIPE_WEBHOOK_SECRET") && set("STRIPE_PRO_PRICE_ID") ? "ok" : "warn" },
     { key: "publicUrl", state: url.startsWith("https://") ? "ok" : url ? "warn" : "missing" },
     { key: "unsigned", state: set("ALLOW_UNSIGNED_WEBHOOKS") ? "warn" : "ok" },
     // The platform's own sender (Resend SMTP) is not built yet: sign-up mail goes through Supabase's default sender.
@@ -328,7 +394,7 @@ export async function loadSettings(now = new Date(), env: Record<string, string 
 
 export const SUSPEND_REASONS = ["payment", "abuse", "customer_request", "other"] as const;
 export const CHANGE_REASONS = ["upgrade", "downgrade", "courtesy", "season", "support", "other"] as const;
-export type ActionResult = { ok: true; tenant?: TenantInfo } | { ok: false; error: "not_found" | "invalid" | "confirm" | "rate_limited" | "legal_hold" | "not_demo" | "failed" };
+export type ActionResult = { ok: true; tenant?: TenantInfo } | { ok: false; error: "not_found" | "invalid" | "confirm" | "rate_limited" | "legal_hold" | "not_demo" | "failed" | "stripe_controlled" | "not_configured" | "exists" };
 
 const ACTIONS_PER_HOUR = 60;
 async function guard(): Promise<PlatformAdmin | null> {
@@ -372,6 +438,10 @@ export async function changePlan(tenantId: string, plan: string, reason: string)
   if (!isOne(["free", "pro", "business"] as const, plan) || !isOne(CHANGE_REASONS, reason)) return { ok: false, error: "invalid" };
   const before = await getData().tenants.get(tenantId).catch(() => null);
   if (!before) return { ok: false, error: "not_found" };
+  // A live Stripe subscription controls the plan (the webhook sets it): "Este plan lo controla Stripe".
+  let sub: TenantBilling | null = null;
+  try { sub = await getData().billing.get(before.id); } catch { sub = null; }
+  if (hasLiveSubscription(sub?.status)) return { ok: false, error: "stripe_controlled" };
   return update(before.id, { plan: plan as TenantPlan }, admin, "platform.tenant.plan", `${before.plan}>${plan} ${reason}`);
 }
 
@@ -421,6 +491,32 @@ export function priceChangeDetail(old: ModelPrice | null, now: ModelPrice, known
     for (const [code, k] of fields) if (old[k] !== now[k]) parts.push(`${code}=${old[k]}->${now[k]}`);
   }
   return parts.join(";");
+}
+
+/**
+ * Creates the "Negocio" quote of a business: a monthly price in MXN, VAT included (`pesos` as typed: "499", "1,299.50").
+ * Audited with the amount in centavos (a number) and the currency, never free text.
+ */
+export async function createOffer(tenantId: string, pesos: string | number): Promise<ActionResult> {
+  const admin = await guard();
+  if (!admin) return { ok: false, error: "rate_limited" };
+  const cents = pesosToCents(pesos);
+  if (cents === null) return { ok: false, error: "invalid" };
+  const r = await createBusinessOffer(tenantId, cents, admin.userId);
+  if (!r.ok) return { ok: false, error: r.error };
+  await getData().audit.log(r.offer.tenantId, admin.userId, "platform.billing.offer_created", `amount=${r.offer.amount};currency=${r.offer.currency}`).catch(() => undefined);
+  return { ok: true };
+}
+
+export async function cancelOffer(tenantId: string): Promise<ActionResult> {
+  const admin = await guard();
+  if (!admin) return { ok: false, error: "rate_limited" };
+  const t = await getData().tenants.get(tenantId).catch(() => null);
+  if (!t) return { ok: false, error: "not_found" };
+  const r = await cancelBusinessOffer(t.id);
+  if (!r.ok) return { ok: false, error: r.error === "not_found" ? "not_found" : "failed" };
+  await getData().audit.log(t.id, admin.userId, "platform.billing.offer_canceled", "").catch(() => undefined);
+  return { ok: true };
 }
 
 export interface PriceInput { model: string; label: string; input: number; cacheWrite: number; cacheRead: number; output: number }

@@ -4,7 +4,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import {
-  changePlan, deleteDemoTenant, deleteLead, liftLegalHold, reactivateTenant, setAiCap, setLeadStatus, setModelPrice, suspendTenant, type ActionResult,
+  cancelOffer, changePlan, createOffer, deleteDemoTenant, deleteLead, liftLegalHold, reactivateTenant, setAiCap, setLeadStatus, setModelPrice, suspendTenant, type ActionResult,
 } from "@/lib/platform/console";
 import { MODEL_RE } from "@/lib/data/rules";
 
@@ -75,4 +75,17 @@ export async function setModelPriceAction(input: unknown): Promise<ActionResult>
   }).safeParse(input);
   if (!p.success) return bad;
   return done(await setModelPrice(p.data));
+}
+
+/** The monthly price of a business's "Negocio" quote, in pesos as typed (the server converts to centavos and validates). */
+export async function createOfferAction(input: unknown): Promise<ActionResult> {
+  const p = z.object({ tenantId: id, pesos: z.string().min(1).max(14) }).safeParse(input);
+  if (!p.success) return bad;
+  return done(await createOffer(p.data.tenantId, p.data.pesos), p.data.tenantId);
+}
+
+export async function cancelOfferAction(input: unknown): Promise<ActionResult> {
+  const p = z.object({ tenantId: id }).safeParse(input);
+  if (!p.success) return bad;
+  return done(await cancelOffer(p.data.tenantId), p.data.tenantId);
 }

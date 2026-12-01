@@ -11,12 +11,15 @@ import { formatUsd } from "@/lib/platform/ai-cost";
 import { actorLabel, ago, describeEvent, intlLocale, shortDate } from "@/lib/platform/format";
 import { ModelCostTable } from "../../ai-costs";
 import { DayBars, Kpi, Privacy, UsageBar } from "../../parts";
+import { formatMoney } from "@/lib/billing/format";
+import { OfferPanel } from "./OfferPanel";
 import { TenantActions } from "./TenantActions";
 
 export const dynamic = "force-dynamic";
 
 const STATUS_TONE = { active: "good", suspended: "bad", deleted: "neutral" } as const;
 const CH_TONE = { connected: "good", error: "bad", disconnected: "neutral" } as const;
+const SUB_TONE = { active: "good", trialing: "info", past_due: "warn", canceled: "neutral", unpaid: "bad", incomplete: "warn", incomplete_expired: "bad", paused: "neutral" } as const;
 
 export default async function PlatformTenantPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -29,6 +32,7 @@ export default async function PlatformTenantPage({ params }: { params: Promise<{
   const x = v.tenant;
   const owner = v.members.find((m) => m.role === "owner");
   const count = (r: string) => v.members.filter((m) => m.role === r).length;
+  const sub = v.billing?.subscription ?? null;
   const initials = x.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
 
   return (
@@ -50,7 +54,7 @@ export default async function PlatformTenantPage({ params }: { params: Promise<{
           </div>
         </div>
         <TenantActions tenantId={x.id} name={x.name} slug={x.slug} status={x.status} plan={x.plan} cap={x.aiMonthlyTokenCap} aiPct={x.aiPct} demo={x.demo}
-          suspendReasons={SUSPEND_REASONS} changeReasons={CHANGE_REASONS} />
+          suspendReasons={SUSPEND_REASONS} changeReasons={CHANGE_REASONS} planLocked={v.billing?.planLocked} />
       </div>
 
       {x.status === "suspended" && <p role="status" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">{t("td.suspended")}</p>}
@@ -87,6 +91,47 @@ export default async function PlatformTenantPage({ params }: { params: Promise<{
           </dl>
         </Card>
       </section>
+
+      {v.billing && (
+        <Card className="mb-4">
+          <section aria-labelledby="td-billing" data-testid="billing-card">
+            <h2 id="td-billing" className="text-base font-semibold text-ink">{t("bl.title")}</h2>
+            {sub?.status ? (
+              <dl className="mt-3 grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-4 gap-y-2 text-sm">
+                <dt className="text-muted">{t("bl.status")}</dt>
+                <dd><Badge tone={SUB_TONE[sub.status]}>{t(`sub.st.${sub.status}`)}</Badge></dd>
+                {sub.plan && <><dt className="text-muted">{t("bl.plan")}</dt><dd className="text-ink">{t(`plan.${sub.plan}`)}</dd></>}
+                {sub.amount != null && sub.currency && <><dt className="text-muted">{t("bl.amount")}</dt><dd className="text-ink">{formatMoney(sub.amount, sub.currency, locale)}</dd></>}
+                {sub.currentPeriodEnd && (
+                  <><dt className="text-muted">{t("bl.next")}</dt>
+                  <dd className="text-ink">{sub.cancelAtPeriodEnd ? t("bl.cancels", { date: shortDate(sub.currentPeriodEnd, locale) }) : shortDate(sub.currentPeriodEnd, locale)}</dd></>
+                )}
+              </dl>
+            ) : <p className="mt-2 text-sm text-muted">{t("bl.none")}</p>}
+            {v.billing.stripeUrl && (
+              <p className="mt-3 text-sm"><a href={v.billing.stripeUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-medium text-brand underline underline-offset-2">{t("bl.stripe")}</a></p>
+            )}
+            <div className="mt-4 border-t border-line pt-4">
+              <OfferPanel tenantId={x.id} name={x.name} canQuote={v.billing.canQuote}
+                openOfferText={v.billing.offer ? t("bl.offerOpen", { amount: formatMoney(v.billing.offer.amount, v.billing.offer.currency, locale) }) : null} />
+            </div>
+            <div className="mt-4 border-t border-line pt-4">
+              <h3 className="text-sm font-semibold text-ink">{t("bl.tax")}</h3>
+              {v.billing.tax ? (
+                <dl className="mt-2 grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-4 gap-y-1 text-sm">
+                  <dt className="text-muted">{t("bl.rfc")}</dt><dd className="break-all font-mono text-xs text-ink">{v.billing.tax.rfc}</dd>
+                  <dt className="text-muted">{t("bl.legalName")}</dt><dd className="break-words text-ink">{v.billing.tax.legalName}</dd>
+                  <dt className="text-muted">{t("bl.taxRegime")}</dt><dd className="text-ink">{v.billing.tax.taxRegime}</dd>
+                  <dt className="text-muted">{t("bl.postalCode")}</dt><dd className="text-ink">{v.billing.tax.postalCode}</dd>
+                  <dt className="text-muted">{t("bl.cfdiUse")}</dt><dd className="text-ink">{v.billing.tax.cfdiUse}</dd>
+                  <dt className="text-muted">{t("bl.email")}</dt><dd className="break-all text-ink">{v.billing.tax.email}</dd>
+                </dl>
+              ) : <p className="mt-2 text-sm text-muted">{t("bl.taxNone")}</p>}
+              <p className="mt-2 text-xs text-muted">{t("bl.taxPrivate")}</p>
+            </div>
+          </section>
+        </Card>
+      )}
 
       <Card className="mb-4">
         <h2 className="text-base font-semibold text-ink">{t("ai.detail")}</h2>

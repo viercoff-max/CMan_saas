@@ -13,6 +13,8 @@ type Kind = "suspend" | "reactivate" | "plan" | "cap" | "delete";
 interface Props {
   tenantId: string; name: string; slug: string; status: string; plan: string; cap: number; aiPct: number; demo: boolean;
   suspendReasons: readonly string[]; changeReasons: readonly string[];
+  /** A live Stripe subscription controls the plan: the manual change is blocked. */
+  planLocked?: boolean;
 }
 
 const btn = "inline-flex min-h-11 items-center rounded-xl border px-4 text-sm font-medium";
@@ -68,7 +70,8 @@ export function TenantActions(p: Props) {
     <div>
       <div className="flex flex-wrap gap-2">
         {p.status !== "deleted" && <>
-          <button type="button" onClick={() => show("plan")} className={`${btn} border-line bg-surface text-ink hover:bg-canvas`}>{t("act.plan")}</button>
+          <button type="button" onClick={() => show("plan")} disabled={p.planLocked} aria-describedby={p.planLocked ? "ta-locked" : undefined}
+            className={`${btn} border-line bg-surface text-ink hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50`}>{t("act.plan")}</button>
           <button type="button" onClick={() => show("cap")} className={`${btn} border-line bg-surface text-ink hover:bg-canvas`}>{t("act.cap")}</button>
           {p.status === "suspended"
             ? <button type="button" onClick={() => show("reactivate")} className={`${btn} border-brand bg-brand text-on-brand hover:bg-brand-dark`}>{t("act.reactivate")}</button>
@@ -76,6 +79,7 @@ export function TenantActions(p: Props) {
           {p.demo && <button type="button" onClick={() => show("delete")} className={`${btn} border-red-300 bg-surface text-danger hover:bg-red-50`}>{t("act.deleteDemo")}</button>}
         </>}
       </div>
+      {p.planLocked && <p id="ta-locked" className="mt-2 text-sm text-muted">{t("bl.locked")}</p>}
       <p role="status" aria-live="polite" className={`mt-2 min-h-5 text-sm ${msg?.ok ? "text-ok" : "text-danger"}`}>{!open && msg?.text}</p>
 
       <dialog ref={ref} onClose={() => setOpen(null)} aria-labelledby="ta-title"
