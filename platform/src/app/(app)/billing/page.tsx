@@ -1,6 +1,8 @@
 // Plan y uso (every member can view): plan, this month's AI usage against the cap, conversations, team size and
-// the plans table with placeholder prices. No checkout: billing is not active yet (mockup 13).
-import { Badge, Card, Meter, PageHeader } from "@/components/ui";
+// the plans table. The plans (names, descriptions, what they include, "Contactar con un agente de ventas") come from
+// the SAME source as the public /precios page (lib/platform/content.ts `pricing`), so both always say the same thing.
+// No checkout: billing is not active yet; every plan is quoted by a sales agent (/contacto).
+import { Badge, Card, LinkButton, Meter, PageHeader } from "@/components/ui";
 import { requireMemberPage } from "@/components/guards";
 import { getLocale, makeT } from "@/lib/i18n";
 import { getData } from "@/lib/data";
@@ -8,16 +10,15 @@ import type { TenantPlan } from "@/lib/data/types";
 import { loadUsageSummary } from "./data";
 import { billingDict } from "./dict";
 import { fmtDate, fmtMonth, fmtNum } from "./usage";
-import { contactEmail } from "@/lib/platform/brand";
+import { pricing } from "@/lib/platform/content";
 
 export const dynamic = "force-dynamic";
-
-const PLANS: TenantPlan[] = ["free", "pro", "business"];
 
 export default async function BillingPage() {
   const s = await requireMemberPage();
   const locale = await getLocale();
   const t = makeT(billingDict, locale);
+  const pc = pricing[locale];
   const now = new Date();
   const [u, members] = await Promise.all([loadUsageSummary(s.tenantId, now), getData().members.list(s.tenantId)]);
   const renews = fmtDate(u.renewsAt, locale);
@@ -67,44 +68,37 @@ export default async function BillingPage() {
 
       <h2 className="mb-3 text-base font-semibold text-ink">{t("plans")}</h2>
       <ul className="grid gap-4 md:grid-cols-3">
-        {PLANS.map((p) => {
-          const mine = p === u.plan;
+        {pc.plans.map((p) => {
+          const mine = (p.id as TenantPlan) === u.plan;
           return (
-            <li key={p} className={`rounded-2xl border bg-surface p-5 shadow-sm ${mine ? "border-2 border-brand" : "border-line"}`} aria-current={mine ? "true" : undefined}>
+            <li key={p.id} className={`flex flex-col rounded-2xl border bg-surface p-5 shadow-sm ${mine ? "border-2 border-brand" : "border-line"}`} aria-current={mine ? "true" : undefined}>
               <div className="flex items-start justify-between gap-2">
-                <h3 className="text-xl font-semibold text-ink [font-family:var(--heading-font)]">{t(`plan.${p}`)}</h3>
+                <h3 className="text-xl font-semibold text-ink [font-family:var(--heading-font)]">{p.name}</h3>
                 {mine && <Badge tone="info">{t("plan.yours")}</Badge>}
               </div>
-              <p className="mt-2 text-sm text-muted">{t(`plan.${p}.desc`)}</p>
-              <p className="mt-3 text-lg font-semibold text-muted">{t("plan.price")}</p>
-              <ul className="mt-3 space-y-2 text-sm text-ink">
-                {[1, 2, 3, 4].map((i) => <li key={i} className="flex gap-2"><span aria-hidden className="text-ok">✓</span>{t(`plan.${p}.f${i}`)}</li>)}
+              <p className="mt-1 text-sm text-muted">{p.for}</p>
+              <ul className="mt-4 flex-1 space-y-2 text-sm text-ink">
+                {p.items.map((i) => <li key={i} className="flex gap-2"><span aria-hidden className="text-brand">✓</span>{i}</li>)}
               </ul>
-              {mine && <p className="mt-4 rounded-xl border border-line px-3 py-2 text-center text-sm text-muted">{t("plan.current")}</p>}
+              <div className="mt-5">
+                {mine
+                  ? <p className="rounded-full border border-line px-4 py-2 text-center text-sm text-muted">{t("plan.current")}</p>
+                  : <LinkButton href={`/contacto?plan=${p.id}`}>{pc.salesCta}</LinkButton>}
+              </div>
             </li>
           );
         })}
       </ul>
-      <PlanChange t={t} />
+      <p className="mt-4 text-sm text-muted">{t("plan.change")} <a className="font-medium text-brand underline underline-offset-2" href="/contacto">{pc.salesCta}</a></p>
 
       <section className="mt-8 rounded-2xl border border-dashed border-line bg-surface p-5" aria-labelledby="assisted-setup" data-testid="assisted-setup">
         <h2 id="assisted-setup" className="text-base font-semibold text-ink">{t("assist.title")}</h2>
         <p className="mt-1 text-sm text-muted">{t("assist.body")}</p>
         <ul className="mt-3 space-y-1 text-sm text-ink">
-          {[1, 2, 3].map((i) => <li key={i} className="flex gap-2"><span aria-hidden className="text-ok">✓</span>{t(`assist.i${i}`)}</li>)}
+          {[1, 2, 3].map((i) => <li key={i} className="flex gap-2"><span aria-hidden className="text-brand">✓</span>{t(`assist.i${i}`)}</li>)}
         </ul>
-        <p className="mt-3 text-sm text-muted">{contactEmail()
-          ? <>{t("assist.ask")} <a className="font-medium text-brand underline underline-offset-2" href={`mailto:${contactEmail()}?subject=${encodeURIComponent(t("assist.subject"))}`}>{contactEmail()}</a></>
-          : t("assist.soon")}</p>
+        <div className="mt-4"><LinkButton href="/contacto" variant="secondary">{pc.salesCta}</LinkButton></div>
       </section>
     </>
   );
-}
-
-/** "Para cambiar de plan, escríbenos a <mailto>" when the platform contact is configured (lib/platform/brand.ts). */
-function PlanChange({ t }: { t: (k: string, v?: Record<string, string | number>) => string }) {
-  const email = contactEmail();
-  if (!email) return <p className="mt-4 text-sm text-muted">{t("plan.changeSoon")}</p>;
-  const [before, after] = t("plan.change", { email: "@@EMAIL@@" }).split("@@EMAIL@@");
-  return <p className="mt-4 text-sm text-muted">{before}<a className="font-medium text-brand underline underline-offset-2" href={`mailto:${email}`}>{email}</a>{after}</p>;
 }

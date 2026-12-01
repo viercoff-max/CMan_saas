@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CHANNEL_AVAILABILITY, CHANNEL_NAMES, CHAT_CHANNELS, availableChannels, channelChips, comingSoonChannels, listNames } from "../channels";
 import { LEGAL_FIELDS, PLATFORM_BRAND, missingLegalFields } from "../brand";
-import { deletion, fill, fillParts, landing, privacy, terms } from "../content";
+import { deletion, fill, fillParts, landing, pricing, privacy, terms } from "../content";
 import { billingDict } from "@/app/(app)/billing/dict";
 import { LegalDocView } from "@/app/(marketing)/_components/LegalDocView";
 
@@ -24,10 +24,19 @@ describe("channel availability (single source)", () => {
     expect(landing.en.lead).toContain("on Telegram, WhatsApp, Instagram, Messenger and email (TikTok soon)");
     // The inbox and timeline examples never show an announced-only channel.
     for (const ex of [...landing.es.inbox.rows, ...landing.es.day.pins, ...landing.en.inbox.rows, ...landing.en.day.pins]) expect(CHANNEL_AVAILABILITY[ex.ch], ex.ch).not.toBe("soon");
-    // Plan copy talks about chat channels (e-mail is a separate support channel).
-    for (const c of CHAT_CHANNELS) if (CHANNEL_AVAILABILITY[c] === "soon") expect(billingDict.es["plan.pro.f1"]).toContain(CHANNEL_NAMES[c]);
-    expect(billingDict.es["plan.pro.f1"]).toMatch(/próximamente/);
-    expect(billingDict.es["plan.pro.f1"]).toContain("(beta)");
+    // Plan copy: announced-only channels are named as "cuando esté disponible", never as included today.
+    const business = pricing.es.plans.find((p) => p.id === "business")!.items.join(" ");
+    for (const c of CHAT_CHANNELS) if (CHANNEL_AVAILABILITY[c] === "soon") expect(business).toContain(`${CHANNEL_NAMES[c]} cuando esté disponible`);
+  });
+  it("in-app 'Plan y uso' and public /precios share one plan source (no 'Precio por definir' anywhere)", () => {
+    // The billing page renders pricing[locale].plans + salesCta; its dictionary keeps no per-plan copy of its own.
+    for (const l of ["es", "en"] as const) {
+      expect(Object.keys(billingDict[l]).filter((k) => /^plan\.(free|pro|business|price)/.test(k))).toEqual([]);
+      expect(JSON.stringify(billingDict[l])).not.toMatch(/por definir|to be defined/i);
+      expect(pricing[l].plans.map((p) => p.id)).toEqual(["free", "pro", "business"]);
+    }
+    expect(pricing.es.salesCta).toBe("Contactar con un agente de ventas");
+    expect(terms.es.sections.map((x) => x.p.join(" ")).join(" ")).not.toMatch(/precios están por definir/);
   });
 });
 
