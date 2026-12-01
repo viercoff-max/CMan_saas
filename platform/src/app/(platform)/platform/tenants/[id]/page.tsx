@@ -93,7 +93,7 @@ export default async function PlatformTenantPage({ params }: { params: Promise<{
         {v.ai
           ? <ModelCostTable month={v.ai.current} locale={locale} t={t} caption={t("ai.detail")} />
           : <p role="status" className="mt-3 text-sm text-muted">{t("ai.unavailable")}</p>}
-        <p className="mt-3 text-xs text-muted">{t("ai.estimatedNote", { model: v.ai?.defaultModel ?? "" })}</p>
+        {v.ai?.current.estimated && <p className="mt-3 text-xs text-muted">{t("ai.estimatedNote", { model: v.ai.defaultModel })}</p>}
       </Card>
 
       <Card>

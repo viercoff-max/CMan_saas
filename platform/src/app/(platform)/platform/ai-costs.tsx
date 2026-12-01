@@ -2,12 +2,15 @@
 // text or customer data. Every table has a caption and column/row headers; the bars are decorative (aria-hidden).
 import { Badge, Card } from "@/components/ui";
 import type { Locale } from "@/lib/i18n-shared";
-import { PRICES_READ_ON, formatUsd, type Forecast, type MonthCost } from "@/lib/platform/ai-cost";
+import { formatUsd, type Forecast, type MonthCost } from "@/lib/platform/ai-cost";
 import type { AiView } from "@/lib/platform/console";
-import { intlLocale, type T } from "@/lib/platform/format";
+import { intlLocale, shortDate, type T } from "@/lib/platform/format";
 
-const monthLabel = (period: string, locale: Locale) =>
-  new Intl.DateTimeFormat(intlLocale(locale), { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${period}T00:00:00Z`));
+/** "Julio de 2026": the language's own spelling, only the first letter capitalised (no CSS capitalize: it breaks "de"). */
+const monthLabel = (period: string, locale: Locale) => {
+  const s = new Intl.DateTimeFormat(intlLocale(locale), { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${period}T00:00:00Z`));
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
 
 /** One month split by model, with a total row. Used in the overview (all businesses) and in a business's page. */
 export function ModelCostTable({ month, locale, t, caption }: { month: MonthCost; locale: Locale; t: T; caption: string }) {
@@ -75,9 +78,9 @@ function History({ months, locale, t }: { months: MonthCost[]; locale: Locale; t
         <tbody className="divide-y divide-line">
           {months.map((m, i) => (
             <tr key={m.period}>
-              <th scope="row" className="whitespace-nowrap py-2 pr-3 font-normal capitalize text-ink">
+              <th scope="row" className="whitespace-nowrap py-2 pr-3 font-normal text-ink">
                 {monthLabel(m.period, locale)}
-                {i === months.length - 1 && <span className="ml-1 text-xs normal-case text-muted">({t("ai.current")})</span>}
+                {i === months.length - 1 && <span className="ml-1 text-xs text-muted">({t("ai.current")})</span>}
               </th>
               <td className="whitespace-nowrap py-2 pr-3 text-right tabular-nums text-ink">
                 {usd(m.cost)}{m.estimated && m.cost > 0 && <span className="ml-1 text-xs text-muted">({t("ai.estimated")})</span>}
@@ -113,7 +116,7 @@ function ForecastBlock({ f, locale, t }: { f: Forecast; locale: Locale; t: T }) 
           <tbody className="divide-y divide-line">
             {f.months.map((m) => (
               <tr key={m.period}>
-                <th scope="row" className="whitespace-nowrap py-2 pr-3 font-normal capitalize text-ink">{monthLabel(m.period, locale)}</th>
+                <th scope="row" className="whitespace-nowrap py-2 pr-3 font-normal text-ink">{monthLabel(m.period, locale)}</th>
                 <td className="py-2 pr-3 text-right tabular-nums text-ink">{usd(m.low)}</td>
                 <td className="py-2 text-right tabular-nums text-ink">{usd(m.high)}</td>
               </tr>
@@ -137,24 +140,24 @@ export function AiCostsSection({ ai, locale, t }: { ai: AiView | null; locale: L
       {!ai ? (
         <Card><p role="status" className="text-sm text-muted">{t("ai.unavailable")}</p></Card>
       ) : (
-        <div className="grid gap-4">
-          <Card>
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+          <Card className="min-w-0">
             <h3 className="text-base font-semibold text-ink">{t("ai.month")}</h3>
             <ModelCostTable month={ai.current} locale={locale} t={t} caption={t("ai.monthCaption")} />
           </Card>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Card>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
+            <Card className="min-w-0">
               <h3 className="text-base font-semibold text-ink">{t("ai.history")}</h3>
               <History months={ai.months} locale={locale} t={t} />
             </Card>
-            <Card>
+            <Card className="min-w-0">
               <h3 className="text-base font-semibold text-ink">{t("ai.forecast")}</h3>
               <ForecastBlock f={ai.forecast} locale={locale} t={t} />
             </Card>
           </div>
           <div className="text-xs text-muted">
-            <p>{t("ai.note", { date: PRICES_READ_ON })}</p>
-            <p className="mt-1">{t("ai.estimatedNote", { model: ai.defaultModel })}</p>
+            <p>{t("ai.note", { date: ai.pricesUpdatedAt ? shortDate(ai.pricesUpdatedAt, locale) : "—" })}</p>
+            {ai.months.some((m) => m.estimated) && <p className="mt-1">{t("ai.estimatedNote", { model: ai.defaultModel })}</p>}
           </div>
         </div>
       )}

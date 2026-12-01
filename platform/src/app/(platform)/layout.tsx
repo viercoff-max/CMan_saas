@@ -38,7 +38,7 @@ export default async function PlatformLayout({ children }: { children: React.Rea
 
   return (
     <LocaleProvider locale={locale}>
-      <div style={platformThemeStyle} className="min-h-screen bg-canvas">
+      <div style={platformThemeStyle} className="min-h-screen overflow-x-clip bg-canvas">
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:text-ink">{t("nav.skip")}</a>
         <header style={{ background: c.deep, color: c.deepText }}>
           <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 md:px-8">
@@ -60,7 +60,7 @@ export default async function PlatformLayout({ children }: { children: React.Rea
             </div>
           </div>
         </header>
-        <main id="main" className="mx-auto max-w-7xl px-4 py-6 md:px-8 md:py-8">{children}</main>
+        <main id="main" className="mx-auto min-w-0 max-w-7xl px-4 py-6 md:px-8 md:py-8">{children}</main>
       </div>
     </LocaleProvider>
   );

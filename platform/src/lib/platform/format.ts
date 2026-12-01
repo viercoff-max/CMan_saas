@@ -27,6 +27,26 @@ export function shortDate(iso: string, locale: Locale, withTime = false): string
 
 export const usd = (n: number) => (n < 10 ? n.toFixed(2) : n.toFixed(0));
 
+/**
+ * `model=<id>;output=10->12` (or legacy: just the id) -> "<id> · salida 10 → 12". Only whitelisted codes and plain
+ * numbers are rendered; anything else is dropped.
+ */
+export function describePriceChange(detail: string, t: T): string {
+  const NUM = /^\d+(\.\d+)?$/;
+  const parts = detail.split(";");
+  const model = (parts[0] ?? "").replace(/^model=/, "").match(/^[a-z0-9][a-z0-9.-]{0,63}$/)?.[0] ?? "";
+  const out = [model];
+  for (const p of parts.slice(1)) {
+    if (p === "new") { out.push(t("pr.f.new")); continue; }
+    const [code, val = ""] = p.split("=");
+    if (!["input", "cache_write", "cache_read", "output"].includes(code)) continue;
+    const [from, to] = val.split("->");
+    if (to !== undefined && NUM.test(from) && NUM.test(to)) out.push(`${t(`pr.f.${code}`)} ${from} → ${to}`);
+    else if (to === undefined && NUM.test(from)) out.push(`${t(`pr.f.${code}`)} ${from}`);
+  }
+  return out.filter(Boolean).join(" · ");
+}
+
 /** Audit row -> one human line. Details are codes written by lib/platform/console.ts (never personal data). */
 export function describeEvent(action: string, detail: string, t: T): string {
   const has = (k: string) => t(k) !== k;
@@ -45,7 +65,7 @@ export function describeEvent(action: string, detail: string, t: T): string {
       break;
     }
     case "platform.legal_hold.lifted": d = t(`lr.${b}`); break;
-    case "platform.price.updated": d = a; break; // the model code (a validated id), never free text
+    case "platform.price.updated": d = describePriceChange(detail, t); break;
   }
   return has(`ev.${action}`) ? t(`ev.${action}`, { d }) : t("ev.other", { a: action });
 }

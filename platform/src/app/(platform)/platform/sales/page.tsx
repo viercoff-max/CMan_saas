@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Badge, Card } from "@/components/ui";
 import { getLocale, makeT } from "@/lib/i18n";
-import { loadSales, PLAN_FILTERS, type PlanFilter } from "@/lib/platform/console";
+import { LEAD_PLAN_FILTERS, loadSales, type LeadPlanFilter } from "@/lib/platform/console";
 import { consoleDict } from "@/lib/platform/console-dict";
 import { shortDate } from "@/lib/platform/format";
 import { Privacy } from "../parts";
@@ -15,7 +15,7 @@ const FILTERS = ["all", "new", "contacted", "closed"] as const;
 const TONE = { new: "warn", contacted: "info", closed: "neutral" } as const;
 
 /** Filters live in the URL and combine: ?status=new&plan=pro. */
-function href(status: string, plan: PlanFilter): string {
+function href(status: string, plan: LeadPlanFilter): string {
   const p = new URLSearchParams();
   if (status !== "all") p.set("status", status);
   if (plan !== "all") p.set("plan", plan);
@@ -50,7 +50,7 @@ export default async function PlatformSalesPage({ searchParams }: { searchParams
       </nav>
       <nav aria-label={t("sl.fp.label")} className="mb-4 flex flex-wrap items-center gap-2 text-sm">
         <span className="font-medium text-ink">{t("sl.fp.label")}:</span>
-        {PLAN_FILTERS.map((p) => (
+        {LEAD_PLAN_FILTERS.map((p) => (
           <Link key={p} href={href(status, p)} aria-current={v.plan === p ? "page" : undefined}
             className="inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-4 font-medium text-ink aria-[current=page]:border-ink aria-[current=page]:bg-ink aria-[current=page]:text-white">
             {p === "all" ? t("pf.all") : t(`sl.plan.${p}`)}
@@ -58,7 +58,7 @@ export default async function PlatformSalesPage({ searchParams }: { searchParams
         ))}
       </nav>
       <Card className="p-0">
-        {v.leads.length === 0 ? <p role="status" className="p-6 text-sm text-muted">{t("sl.empty")}</p> : (
+        {v.leads.length === 0 ? <p role="status" className="p-6 text-sm text-muted">{status === "all" && v.plan === "all" ? t("sl.empty") : t("sl.emptyFiltered")}</p> : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[60rem] text-left text-sm">
               <caption className="sr-only">{t("sl.title")}</caption>

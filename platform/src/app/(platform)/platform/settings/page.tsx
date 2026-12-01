@@ -4,7 +4,6 @@ import { Badge, Card } from "@/components/ui";
 import { getLocale, makeT } from "@/lib/i18n";
 import { loadSettings, type SettingState } from "@/lib/platform/console";
 import { consoleDict } from "@/lib/platform/console-dict";
-import { PRICES_READ_ON } from "@/lib/platform/ai-cost";
 import { intlLocale, shortDate } from "@/lib/platform/format";
 import { Privacy } from "../parts";
 import { PriceEditor } from "./PriceEditor";
@@ -84,7 +83,7 @@ export default async function PlatformSettingsPage() {
         </div>
       </Card>
 
-      <section className="grid gap-4 lg:grid-cols-2">
+      <section className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
         <Card>
           <h2 className="text-base font-semibold text-ink">{t("cf.ai")}</h2>
           <dl className="mt-1 divide-y divide-line">
@@ -104,9 +103,10 @@ export default async function PlatformSettingsPage() {
           </dl>
         </Card>
 
-        <Card className="lg:col-span-2">
+        <Card className="min-w-0 lg:col-span-2">
           <h2 className="text-base font-semibold text-ink">{t("pr.title")}</h2>
-          <p className="mt-1 max-w-3xl text-sm text-muted">{t("pr.hint", { date: PRICES_READ_ON })}</p>
+          <p className="mt-1 max-w-3xl text-sm text-muted">{t("pr.hint", { date: v.ai.pricesUpdatedAt ? shortDate(v.ai.pricesUpdatedAt, locale) : "—" })}</p>
+          <p className="mt-1 max-w-3xl text-sm font-medium text-ink">{t("pr.recalc")}</p>
           <p className="mt-1 max-w-3xl text-sm text-muted">{t("pr.default", { model: v.ai.defaultModel })}</p>
           {v.ai.defaultFromFallback && <p role="status" className="mt-1 max-w-3xl text-sm text-warn">{t("pr.fallback", { model: v.ai.defaultModel })}</p>}
           {v.ai.prices ? <PriceEditor prices={v.ai.prices} /> : <p role="status" className="mt-3 text-sm text-muted">{t("pr.unavailable")}</p>}

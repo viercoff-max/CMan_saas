@@ -15,7 +15,7 @@ import { legalHoldMaskDays, outboxRetentionDays, retentionDays, salesLeadRetenti
 import { isLeadStatus, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS, validateModelPrice } from "../data/rules";
 import { selectProvider, type Provider } from "../engine/llm";
 import { aiPercent, parsePlatformQuery, recordPlatformView, requirePlatformAdmin, type PlatformAdmin } from "./admin";
-import { buildPriceBook, costOf, forecast, priceMonth, projectMonth, type Forecast, type MonthCost, type PriceBook } from "./ai-cost";
+import { buildPriceBook, costOf, forecast, newestPriceDate, priceMonth, projectMonth, type Forecast, type MonthCost, type PriceBook } from "./ai-cost";
 
 export { projectMonth };
 
@@ -122,6 +122,8 @@ export interface AiView {
   defaultModel: string;
   /** The default model has no row in the price table (AI_PRICE_* or built-in fallback is used). */
   defaultFromFallback: boolean;
+  /** Newest update of the price table (ISO), null if unknown. */
+  pricesUpdatedAt: string | null;
 }
 
 /** Usage per model + price list -> priced months and forecast. null when the data cannot be read. */
@@ -136,7 +138,7 @@ async function loadAi(now: Date, months: number, tenantId?: string): Promise<AiV
   const current = priced[priced.length - 1];
   return {
     months: priced, current, forecast: forecast(priced.map((m) => ({ period: m.period, cost: m.cost })), now),
-    defaultModel: book.defaultModel, defaultFromFallback: book.defaultFromFallback,
+    defaultModel: book.defaultModel, defaultFromFallback: book.defaultFromFallback, pricesUpdatedAt: newestPriceDate(prices),
   };
 }
 
@@ -297,7 +299,7 @@ export interface SettingsView {
   ai: {
     provider: Provider; model: string; dailyCap: number; reservedToday: number; newTenantCap: number;
     /** The platform price list (null: could not be read). */
-    prices: ModelPrice[] | null; defaultModel: string; defaultFromFallback: boolean; customPrices: boolean;
+    prices: ModelPrice[] | null; pricesUpdatedAt: string | null; defaultModel: string; defaultFromFallback: boolean; customPrices: boolean;
   };
   retention: { conversations: number; legalHoldMask: number; outbox: number };
   integrations: IntegrationStatus[];
@@ -314,7 +316,7 @@ export async function loadSettings(now = new Date(), env: Record<string, string 
     ai: {
       provider, model, dailyCap: platformDailyCap(env), reservedToday,
       newTenantCap: data.backend === "supabase" ? SUPABASE_FREE_TOKEN_CAP : TENANT_DEFAULTS.aiMonthlyTokenCap,
-      prices, defaultModel: book.defaultModel, defaultFromFallback: book.defaultFromFallback,
+      prices, pricesUpdatedAt: prices ? newestPriceDate(prices) : null, defaultModel: book.defaultModel, defaultFromFallback: book.defaultFromFallback,
       customPrices: !!(env.AI_PRICE_INPUT_PER_MTOK?.trim() || env.AI_PRICE_OUTPUT_PER_MTOK?.trim()),
     },
     retention: { conversations: retentionDays(), legalHoldMask: legalHoldMaskDays(), outbox: outboxRetentionDays() },
@@ -404,6 +406,23 @@ export async function liftLegalHold(tenantId: string, conversationId: string, re
   }
 }
 
+/**
+ * Audit detail of a price change: codes and numbers only (never the label): `model=<id>;output=10->12`, only the
+ * fields that changed. A new model: `model=<id>;new;input=2;cache_write=2.5;...`. `known` = the old list was readable.
+ */
+export function priceChangeDetail(old: ModelPrice | null, now: ModelPrice, known = true): string {
+  const parts = [`model=${now.model}`];
+  const fields = [["input", "inputPerMtok"], ["cache_write", "cacheWritePerMtok"], ["cache_read", "cacheReadPerMtok"], ["output", "outputPerMtok"]] as const;
+  if (!old) {
+    if (!known) return parts[0];
+    parts.push("new");
+    for (const [code, k] of fields) parts.push(`${code}=${now[k]}`);
+  } else {
+    for (const [code, k] of fields) if (old[k] !== now[k]) parts.push(`${code}=${old[k]}->${now[k]}`);
+  }
+  return parts.join(";");
+}
+
 export interface PriceInput { model: string; label: string; input: number; cacheWrite: number; cacheRead: number; output: number }
 
 /** Adds or edits one model's prices (USD per million tokens). Audited with the model code only (never free text). */
@@ -416,27 +435,35 @@ export async function setModelPrice(p: PriceInput): Promise<ActionResult> {
   } catch {
     return { ok: false, error: "invalid" };
   }
+  const data = getData();
+  const before = await safe(() => data.platform.modelPrices());
   try {
-    await getData().platform.setModelPrice(price, admin.userId);
+    await data.platform.setModelPrice(price, admin.userId);
   } catch (e) {
     return { ok: false, error: e instanceof DataValidationError ? "invalid" : "failed" };
   }
-  await getData().audit.log(AUDIT_GLOBAL_TENANT, admin.userId, "platform.price.updated", price.model).catch(() => undefined);
+  await data.audit.log(AUDIT_GLOBAL_TENANT, admin.userId, "platform.price.updated", priceChangeDetail(before?.find((x) => x.model === price.model) ?? null, price, before !== null)).catch(() => undefined);
   return { ok: true };
 }
 
 // ---------------------------------------------------------------- sales contact requests (/contacto)
 // The platform's OWN prospects (people who asked to talk to sales), not a business's customers: the console may show
 // their contact data to platform admins. Status changes and deletions are audited with codes only (never the data).
-export interface SalesView { admin: PlatformAdmin; leads: SalesLead[]; newCount: number; retentionDays: number; status: "all" | LeadStatus; plan: PlanFilter }
+/** Sales plan filter: a plan, "none" (no plan of interest) or "all". */
+export const LEAD_PLAN_FILTERS = ["all", "free", "pro", "business", "none"] as const;
+export type LeadPlanFilter = (typeof LEAD_PLAN_FILTERS)[number];
+export const parseLeadPlan = (v: unknown): LeadPlanFilter => (typeof v === "string" && (LEAD_PLAN_FILTERS as readonly string[]).includes(v) ? (v as LeadPlanFilter) : "all");
+
+export interface SalesView { admin: PlatformAdmin; leads: SalesLead[]; newCount: number; retentionDays: number; status: "all" | LeadStatus; plan: LeadPlanFilter }
 
 /** `status` and `plan` come from the URL: anything unknown means "all". Both filters combine. */
 export async function loadSales(status?: string, plan?: string): Promise<SalesView> {
   const admin = await requirePlatformAdmin();
   const data = getData();
   const st = isLeadStatus(status) ? status : "all";
-  const pl = parsePlan(plan);
-  const leads = (await data.salesLeads.list(st === "all" ? {} : { status: st })).filter((l) => pl === "all" || l.plan === pl);
+  const pl = parseLeadPlan(plan);
+  // Both filters run in the query (before the 200-row cap), never after it.
+  const leads = await data.salesLeads.list({ ...(st === "all" ? {} : { status: st }), ...(pl === "all" ? {} : { plan: pl === "none" ? "" : pl }) });
   return { admin, leads, newCount: await data.salesLeads.countNew(), retentionDays: salesLeadRetentionDays(), status: st, plan: pl };
 }
 

@@ -26,6 +26,7 @@ const h = vi.hoisted(() => ({
   aiArgs: [] as { tenantId?: string; months?: number }[],
   priceWrites: [] as { price: ModelPrice; by: string }[],
   aiFails: false,
+  leadQueries: [] as unknown[],
 }));
 
 vi.mock("next/navigation", () => ({
@@ -142,12 +143,12 @@ vi.mock("@/lib/data", () => ({
         if (h.aiFails) throw new Error("relation does not exist");
         return usageFor(q.months ?? 6, q.tenantId);
       },
-      modelPrices: async () => { h.calls.push("platform.modelPrices"); if (h.aiFails) throw new Error("relation does not exist"); return [...DEFAULT_MODEL_PRICES]; },
+      modelPrices: async () => { h.calls.push("platform.modelPrices"); if (h.aiFails) throw new Error("relation does not exist"); return DEFAULT_MODEL_PRICES.map((p) => ({ ...p, updatedAt: "2026-11-30T12:00:00Z" })); },
       setModelPrice: async (price: ModelPrice, by: string) => { h.calls.push("platform.setModelPrice"); h.priceWrites.push({ price, by }); },
     },
     audit: { log: async (tenantId: string, actor: string, action: string, detail = "") => { h.audit.push({ tenantId, actor, action, detail }); } },
     salesLeads: {
-      list: async (q: { status?: string } = {}) => { h.calls.push("platform.leads"); return LEADS.filter((l) => !q.status || l.status === q.status); },
+      list: async (q: { status?: string; plan?: string } = {}) => { h.calls.push("platform.leads"); h.leadQueries.push(q); return LEADS.filter((l) => (!q.status || l.status === q.status) && (q.plan === undefined || l.plan === q.plan)); },
       countNew: async () => { h.calls.push("platform.leads.count"); return 1; },
       setStatus: async (id: string, status: string) => { h.calls.push(`platform.leads.status:${id}:${status}`); return id === "l-1"; },
       delete: async (id: string) => { h.calls.push(`platform.leads.delete:${id}`); return id === "l-1"; },
@@ -183,7 +184,7 @@ beforeEach(() => {
   h.auth = { status: "anonymous" };
   h.admins = new Set(["u-platform"]);
   h.calls = []; h.audit = []; h.updates = []; h.lifts = []; h.windows = new Map(); h.demo = new Set(["t-d"]); h.deleted = [];
-  h.tenantList = null; h.aiArgs = []; h.priceWrites = []; h.aiFails = false;
+  h.tenantList = null; h.aiArgs = []; h.priceWrites = []; h.aiFails = false; h.leadQueries = [];
 });
 
 describe("access (cross-tenant negative)", () => {
@@ -261,8 +262,18 @@ describe("actions (platform admin)", () => {
     expect(h.audit).toEqual([]);
     expect(await setModelPrice(ok)).toEqual({ ok: true });
     expect(h.priceWrites).toEqual([{ price: { model: "claude-haiku-5-5", label: "Claude Haiku 5.5", inputPerMtok: 0.12, cacheWritePerMtok: 0.15, cacheReadPerMtok: 0.012, outputPerMtok: 0.6 }, by: "u-platform" }]);
-    expect(h.audit).toEqual([{ tenantId: "system", actor: "u-platform", action: "platform.price.updated", detail: "claude-haiku-5-5" }]);
-    expect(JSON.stringify(h.audit)).not.toMatch(/0\.12|Claude Haiku 5\.5/); // codes only: no prices, no label
+    expect(h.audit).toEqual([{ tenantId: "system", actor: "u-platform", action: "platform.price.updated",
+      detail: "model=claude-haiku-5-5;input=0.1->0.12;cache_write=0.125->0.15;cache_read=0.01->0.012;output=0.5->0.6" }]);
+    expect(JSON.stringify(h.audit)).not.toMatch(/Claude Haiku 5\.5/); // codes and numbers only: never the label
+    // only changed fields: same prices again (label edited) -> just the model
+    h.audit = [];
+    expect(await setModelPrice({ ...ok, input: 0.1, cacheWrite: 0.125, cacheRead: 0.01, output: 0.5, label: "Otro nombre" })).toEqual({ ok: true });
+    expect(h.audit.map((a) => a.detail)).toEqual(["model=claude-haiku-5-5"]);
+    expect(await setModelPrice({ ...ok, model: "claude-sonnet-5-5", input: 2, cacheWrite: 2.5, cacheRead: 0.1, output: 12 })).toEqual({ ok: true });
+    expect(await setModelPrice({ ...ok, model: "brand-new-model", input: 1, cacheWrite: 2, cacheRead: 3, output: 4 })).toEqual({ ok: true });
+    expect(h.audit.map((a) => a.detail).slice(1)).toEqual(["model=claude-sonnet-5-5;output=10->12", "model=brand-new-model;new;input=1;cache_write=2;cache_read=3;output=4"]);
+    h.audit = []; h.priceWrites = [];
+    expect(await setModelPrice({ ...ok })).toEqual({ ok: true }); // restore the state the next lines expect
     // The server action validates with zod before anything runs and answers without leaking the record.
     expect(await setModelPriceAction({ ...ok, model: "NOPE" })).toEqual({ ok: false, error: "invalid" });
     expect(await setModelPriceAction({ ...ok, input: 5000 })).toEqual({ ok: false, error: "invalid" });
@@ -316,7 +327,11 @@ describe("loaders and pages (platform admin)", () => {
     expect(page).toContain("estimado");
     expect(page).toContain("Cierre estimado de este mes");
     expect(page).toContain("Precios de lista de Anthropic");
-    expect(page).toContain("2026-11-30");
+    expect(page).toContain("“Estimado” significa"); // some rows are estimated here
+    expect(page).toContain("30 nov 2026"); // newest updated_at of the price table, not a hard-coded date
+    expect(page).toContain("Junio de 2026"); // month names: first letter only, no "De"
+    expect(page).not.toContain("De 2026");
+    expect(page).not.toContain("capitalize");
     expect(page).toContain("<caption");
     expect(page).toContain('scope="col"');
     expect(page).toContain('scope="row"');
@@ -342,6 +357,21 @@ describe("loaders and pages (platform admin)", () => {
     const flat = forecast([{ period: "2026-10-01", cost: 3 }, { period: "2026-11-01", cost: 1 }], NOW);
     expect(flat.lowData).toBe(true);
     expect(flat.months.every((m) => m.low === flat.close && m.high === flat.close)).toBe(true);
+  });
+
+  it("the 'estimated' footnote shows only when some figure is estimated", async () => {
+    const { AiCostsSection } = await import("@/app/(platform)/platform/ai-costs");
+    const { buildPriceBook, priceMonth, forecast } = await import("@/lib/platform/ai-cost");
+    const book = buildPriceBook([...DEFAULT_MODEL_PRICES], {});
+    const mk = (models: AiUsageMonth["models"], total: AiUsageMonth["total"]) => {
+      const months = ["2026-10-01", "2026-11-01"].map((period) => priceMonth({ period, total, models }, book));
+      return { months, current: months[1], forecast: forecast(months.map((m) => ({ period: m.period, cost: m.cost })), NOW), defaultModel: "claude-haiku-5-5", defaultFromFallback: false, pricesUpdatedAt: "2026-11-30T12:00:00Z" };
+    };
+    const exact = html(AiCostsSection({ ai: mk([MODEL_ROW("claude-haiku-5-5", 2, 100, 0, 0, 10)], { requests: 2, inputTokens: 100, outputTokens: 10 }), locale: "es", t }));
+    expect(exact).not.toContain("Estimado” significa");
+    expect(exact).toContain("Precios de lista de Anthropic");
+    const est = html(AiCostsSection({ ai: mk([], { requests: 2, inputTokens: 100, outputTokens: 10 }), locale: "es", t }));
+    expect(est).toContain("Estimado” significa");
   });
 
   it("tenant filters", async () => {
@@ -434,6 +464,11 @@ describe("loaders and pages (platform admin)", () => {
     const all = await loadSales();
     expect(all.leads.map((l) => l.id)).toEqual(["l-1", "l-2", "l-3"]);
     expect((await loadSales(undefined, "pro")).leads.map((l) => l.id)).toEqual(["l-1"]);
+    expect(h.leadQueries.at(-1)).toEqual({ plan: "pro" }); // pushed into the query (before the 200-row cap), not filtered afterwards
+    expect((await loadSales(undefined, "none")).leads.map((l) => l.id)).toEqual(["l-2"]); // no plan of interest
+    expect(h.leadQueries.at(-1)).toEqual({ plan: "" });
+    expect((await loadSales("new", "pro")).leads.map((l) => l.id)).toEqual(["l-1"]);
+    expect(h.leadQueries.at(-1)).toEqual({ status: "new", plan: "pro" });
     expect((await loadSales("new", "business")).leads.map((l) => l.id)).toEqual(["l-3"]);
     expect((await loadSales("contacted", "pro")).leads).toEqual([]);
     expect((await loadSales("new")).leads.map((l) => l.id)).toEqual(["l-1", "l-3"]);
@@ -445,6 +480,13 @@ describe("loaders and pages (platform admin)", () => {
     expect(page).toContain("Mediana"); // company size stays in the person's cell
     expect(page).toContain('href="/platform/sales?plan=pro"');
     expect(page).toContain('href="/platform/sales?status=new"'); // status links keep no plan when none is chosen
+    expect(page).toContain('href="/platform/sales?plan=none"');
+    const empty = html(await SalesPage({ searchParams: Promise.resolve({ status: "closed", plan: "pro" }) }));
+    expect(empty).toContain("No hay solicitudes con este filtro.");
+    expect(empty).not.toContain("Todavía no hay solicitudes");
+    const none = html(await SalesPage({ searchParams: Promise.resolve({ plan: "none" }) }));
+    expect(none).toContain("Beto Ruiz");
+    expect(none).not.toContain("Ana Pérez");
     const both = html(await SalesPage({ searchParams: Promise.resolve({ status: "new", plan: "business" }) }));
     expect(both).toContain("Cleo Sol");
     expect(both).not.toContain("Ana Pérez");
@@ -471,7 +513,8 @@ describe("loaders and pages (platform admin)", () => {
     const v = await loadSettings(NOW, env);
     expect(v.admins.map((a) => a.userId)).toEqual(["u-platform", "u-other"]);
     expect(v.ai).toMatchObject({ provider: "anthropic", model: "claude-haiku-5-5", dailyCap: 4_000_000, reservedToday: 2_050_000, newTenantCap: 300_000, customPrices: true });
-    expect(v.ai.prices).toEqual([...DEFAULT_MODEL_PRICES]);
+    expect(v.ai.prices).toEqual(DEFAULT_MODEL_PRICES.map((p) => ({ ...p, updatedAt: "2026-11-30T12:00:00Z" })));
+    expect(v.ai.pricesUpdatedAt).toBe("2026-11-30T12:00:00.000Z");
     expect(v.ai).toMatchObject({ defaultModel: "claude-haiku-5-5", defaultFromFallback: false });
     expect(v.retention).toEqual({ conversations: 90, legalHoldMask: 365, outbox: 30 });
     expect(JSON.stringify(v)).not.toMatch(/SECRET/);
@@ -480,6 +523,10 @@ describe("loaders and pages (platform admin)", () => {
     try { page = html(await SettingsPage()); } finally { vi.unstubAllEnvs(); }
     expect(page).toContain("Anthropic (Claude)");
     expect(page).toContain("Precios de los modelos de IA");
+    expect(page).toContain("Los costos de todos los meses se recalculan con los precios actuales.");
+    expect(page).toContain("Los precios de los modelos de IA se editan aquí");
+    expect(page).not.toContain("Solo lectura: los valores");
+    expect(page).toContain("30 nov 2026");
     expect(page).toContain("claude-sonnet-5-5");
     expect(page).toContain("platform.claude.com/docs/en/about-claude/pricing");
     expect(page).toContain('<form');
@@ -535,8 +582,13 @@ describe("pure helpers", () => {
   it("every channel (and the simulator) has a name", () => {
     for (const ch of ["telegram", "whatsapp", "instagram", "messenger", "manychat", "simulator"]) expect(t(`ch.${ch}`)).not.toBe(`ch.${ch}`);
   });
-  it("audit line of a price change names the model and nothing else", () => {
-    expect(describeEvent("platform.price.updated", "claude-haiku-5-5", t)).toBe("Cambió los precios del modelo claude-haiku-5-5");
+  it("audit line of a price change is readable (old -> new) and never renders anything but codes and numbers", () => {
+    expect(describeEvent("platform.price.updated", "claude-haiku-5-5", t)).toBe("Cambió los precios del modelo claude-haiku-5-5"); // legacy detail
+    expect(describeEvent("platform.price.updated", "model=claude-sonnet-5-5;output=10->12", t)).toBe("Cambió los precios del modelo claude-sonnet-5-5 · salida 10 → 12");
+    expect(describeEvent("platform.price.updated", "model=claude-sonnet-5-5;input=2->3;cache_read=0.1->0.2", makeT(consoleDict, "en")))
+      .toBe("Changed the prices of model claude-sonnet-5-5 · input 2 → 3 · cache read 0.1 → 0.2");
+    expect(describeEvent("platform.price.updated", "model=x-y;new;output=4", t)).toBe("Cambió los precios del modelo x-y · modelo nuevo · salida 4");
+    expect(describeEvent("platform.price.updated", "model=x-y;output=<b>1</b>->2;evil=1->2", t)).toBe("Cambió los precios del modelo x-y");
     expect(describeEvent("platform.price.updated", "claude-haiku-5-5", makeT(consoleDict, "en"))).toBe("Changed the prices of model claude-haiku-5-5");
   });
   it("every Spanish key has an English one", () => {
