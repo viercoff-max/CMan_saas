@@ -3,7 +3,8 @@
 // NOTE: relative, type-only imports here (the CLI scripts load src/lib with Node's type stripping).
 import type { AgentSettings } from "../types";
 import { DataValidationError } from "./errors";
-import type { BrandSettings, ModelPrice } from "./types";
+import { SUBSCRIPTION_STATUSES } from "./types";
+import type { BillingPatch, BillingPlan, BrandSettings, ModelPrice, TaxInfoInput, TenantPlan } from "./types";
 
 // ---------- brand (white-label) ----------
 export const BRAND_DEFAULTS = { primaryColor: "#D11C7F", accentColor: "#16133D", menuBgColor: "#FFFFFF", headingFont: "brand" } as const;
@@ -155,4 +156,96 @@ export function normalizeCustomerPatch(p: {
     out.notes = v;
   }
   return out;
+}
+
+// ---------- billing (Stripe subscriptions) ----------
+export const isSubscriptionStatus = (v: unknown): v is (typeof SUBSCRIPTION_STATUSES)[number] =>
+  typeof v === "string" && (SUBSCRIPTION_STATUSES as readonly string[]).includes(v);
+export const isBillingPlan = (v: unknown): v is BillingPlan => v === "pro" || v === "business";
+/** Stripe object ids: cus_..., sub_..., price_..., evt_... (letters, digits, underscore). */
+export const STRIPE_ID_RE = /^[A-Za-z0-9_]{3,255}$/;
+export const STRIPE_EVENT_ID_RE = /^evt_[A-Za-z0-9_]{3,250}$/;
+export const CURRENCY_RE = /^[a-z]{3}$/;
+/** Largest amount we accept for one monthly price: 1,000,000.00 in the currency (in centavos). */
+export const MAX_OFFER_CENTS = 100_000_000;
+/** Smallest: 10.00 (Stripe's minimum charge in MXN). */
+export const MIN_OFFER_CENTS = 1_000;
+
+/** Same rules as the CHECK constraints of public.tenant_billing; throws DataValidationError(field). */
+export function validateBillingPatch(p: BillingPatch): BillingPatch {
+  const out: BillingPatch = {};
+  const id = (k: "stripeSubscriptionId" | "priceId") => {
+    const v = p[k];
+    if (v === undefined) return;
+    if (v !== null && (typeof v !== "string" || !STRIPE_ID_RE.test(v))) throw new DataValidationError(k);
+    out[k] = v;
+  };
+  id("stripeSubscriptionId"); id("priceId");
+  if (p.plan !== undefined) {
+    if (p.plan !== null && !isBillingPlan(p.plan)) throw new DataValidationError("plan");
+    out.plan = p.plan;
+  }
+  if (p.status !== undefined) {
+    if (p.status !== null && !isSubscriptionStatus(p.status)) throw new DataValidationError("status");
+    out.status = p.status;
+  }
+  if (p.amount !== undefined) {
+    if (p.amount !== null && (!Number.isInteger(p.amount) || p.amount < 0 || p.amount > 1_000_000_000)) throw new DataValidationError("amount");
+    out.amount = p.amount;
+  }
+  if (p.currency !== undefined) {
+    const c = p.currency === null ? null : String(p.currency).toLowerCase();
+    if (c !== null && !CURRENCY_RE.test(c)) throw new DataValidationError("currency");
+    out.currency = c;
+  }
+  for (const k of ["currentPeriodEnd", "lastEventAt"] as const) {
+    const v = p[k];
+    if (v === undefined) continue;
+    if (v !== null && (typeof v !== "string" || Number.isNaN(Date.parse(v)))) throw new DataValidationError(k);
+    out[k] = v === null ? null : new Date(v).toISOString();
+  }
+  if (p.cancelAtPeriodEnd !== undefined) {
+    if (typeof p.cancelAtPeriodEnd !== "boolean") throw new DataValidationError("cancelAtPeriodEnd");
+    out.cancelAtPeriodEnd = p.cancelAtPeriodEnd;
+  }
+  return out;
+}
+
+/** Offer amount in centavos: whole, MIN_OFFER_CENTS..MAX_OFFER_CENTS. */
+export function validateOfferAmount(cents: unknown): number {
+  if (typeof cents !== "number" || !Number.isInteger(cents) || cents < MIN_OFFER_CENTS || cents > MAX_OFFER_CENTS) throw new DataValidationError("amount");
+  return cents;
+}
+
+/** Mexican fiscal data (CFDI 4.0 shapes). RFC: 12 (company) or 13 (person) characters. */
+export const RFC_RE = /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/;
+export const TAX_REGIME_RE = /^\d{3}$/;
+export const POSTAL_CODE_RE = /^\d{5}$/;
+export const CFDI_USE_RE = /^[A-Z]{1,2}\d{2}$/;
+/** Trims, upper-cases the RFC and validates like the CHECK constraints of public.tenant_tax_info. */
+export function validateTaxInfo(i: TaxInfoInput): TaxInfoInput {
+  const t = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const o = {
+    rfc: t(i.rfc).toUpperCase().replace(/\s+/g, ""), legalName: t(i.legalName).replace(/\s+/g, " "), taxRegime: t(i.taxRegime),
+    postalCode: t(i.postalCode), cfdiUse: t(i.cfdiUse).toUpperCase(), email: t(i.email).toLowerCase(),
+  };
+  if (!RFC_RE.test(o.rfc) || o.rfc.length < 12 || o.rfc.length > 13) throw new DataValidationError("rfc");
+  if (o.legalName.length < 1 || o.legalName.length > 254) throw new DataValidationError("legalName");
+  if (!TAX_REGIME_RE.test(o.taxRegime)) throw new DataValidationError("taxRegime");
+  if (!POSTAL_CODE_RE.test(o.postalCode)) throw new DataValidationError("postalCode");
+  if (!CFDI_USE_RE.test(o.cfdiUse)) throw new DataValidationError("cfdiUse");
+  if (o.email.length < 3 || o.email.length > 254 || !EMAIL_SHAPE.test(o.email)) throw new DataValidationError("email");
+  return o;
+}
+
+/** Subscription states that count as "has a live subscription" (the plan is controlled by Stripe). */
+export const LIVE_SUBSCRIPTION_STATUSES: readonly string[] = ["trialing", "active", "past_due"];
+export const hasLiveSubscription = (status: unknown): boolean => typeof status === "string" && LIVE_SUBSCRIPTION_STATUSES.includes(status);
+
+/** Monthly AI token cap of each plan when a subscription is active. Free keeps the backend's new-tenant default. */
+export const PLAN_AI_CAPS = { pro: 3_000_000, business: 10_000_000 } as const;
+export function planAiCap(plan: TenantPlan, backend: "sqlite" | "supabase", env: Record<string, string | undefined> = process.env): number {
+  if (plan === "free") return backend === "supabase" ? SUPABASE_FREE_TOKEN_CAP : TENANT_DEFAULTS.aiMonthlyTokenCap;
+  const raw = Number(plan === "pro" ? env.AI_CAP_PRO : env.AI_CAP_BUSINESS);
+  return Number.isInteger(raw) && raw > 0 && raw <= 1_000_000_000 ? raw : PLAN_AI_CAPS[plan];
 }

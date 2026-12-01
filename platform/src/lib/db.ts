@@ -271,6 +271,39 @@ export function runMigrations(db: DatabaseSync): void {
       );
       CREATE INDEX IF NOT EXISTS idx_sales_leads_created ON sales_leads(created_at);
     `)],
+    // Stripe subscriptions: same shapes as supabase/migrations/20261201120000_billing.sql.
+    ["tenant_billing", () => db.exec(`
+      CREATE TABLE IF NOT EXISTS tenant_billing (
+        tenant_id TEXT PRIMARY KEY,
+        stripe_customer_id TEXT UNIQUE, stripe_subscription_id TEXT UNIQUE,
+        plan TEXT CHECK (plan IS NULL OR plan IN ('pro', 'business')),
+        status TEXT CHECK (status IS NULL OR status IN ('incomplete','trialing','active','past_due','canceled','unpaid','incomplete_expired','paused')),
+        price_id TEXT, amount INTEGER CHECK (amount IS NULL OR amount >= 0), currency TEXT,
+        current_period_end TEXT, cancel_at_period_end INTEGER NOT NULL DEFAULT 0, last_event_at TEXT,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `)],
+    ["billing_offers", () => db.exec(`
+      CREATE TABLE IF NOT EXISTS billing_offers (
+        id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, amount INTEGER NOT NULL CHECK (amount > 0), currency TEXT NOT NULL DEFAULT 'mxn',
+        stripe_price_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'accepted', 'canceled')),
+        created_at TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_billing_offers_tenant ON billing_offers(tenant_id, created_at);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_billing_offers_open ON billing_offers(tenant_id) WHERE status = 'open';
+    `)],
+    ["tenant_tax_info", () => db.exec(`
+      CREATE TABLE IF NOT EXISTS tenant_tax_info (
+        tenant_id TEXT PRIMARY KEY, rfc TEXT NOT NULL, legal_name TEXT NOT NULL, tax_regime TEXT NOT NULL, postal_code TEXT NOT NULL,
+        cfdi_use TEXT NOT NULL, email TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+    `)],
+    ["stripe_events", () => db.exec(`
+      CREATE TABLE IF NOT EXISTS stripe_events (
+        id TEXT PRIMARY KEY, type TEXT NOT NULL, received_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_stripe_events_received ON stripe_events(received_at);
+    `)],
     ["dashboard_prefs", () => db.exec(`
       CREATE TABLE IF NOT EXISTS dashboard_prefs (
         tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, cards TEXT NOT NULL DEFAULT '[]',

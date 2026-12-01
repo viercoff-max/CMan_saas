@@ -15,6 +15,7 @@ import { customersRepo, dashboardPrefsRepo, eventsRepo, notesRepo } from "./team
 import { pushRepo } from "./push";
 import { platformRepo } from "./platform";
 import { salesLeadsRepo } from "./sales";
+import { billingRepo } from "./billing";
 
 /** `db` is injectable for tests; by default the service-role client from the environment. */
 export function createSupabaseStore(db: Db = createServiceClient()): DataStore {
@@ -27,6 +28,6 @@ export function createSupabaseStore(db: Db = createServiceClient()): DataStore {
     customers: customersRepo(db), notes: notesRepo(db), events: eventsRepo(db), dashboardPrefs: dashboardPrefsRepo(db), push: pushRepo(db),
     addons: addonsRepo(db), channels: channelsRepo(db), secrets: secretsRepo(db),
     audit: auditRepo(db), usage: usageRepo(db), limiter: limiterRepo(db), rateLimits: rateLimitsRepo(db),
-    retention: retentionRepo(db),
+    retention: retentionRepo(db), billing: billingRepo(db),
   };
 }

@@ -24,7 +24,7 @@ let lastMs = 0;
 const now = () => { lastMs = Math.max(Date.now(), lastMs + 1); return new Date(lastMs).toISOString(); };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_COLS = new Set(["tenant_id", "conversation_id", "source_id", "file_source_id", "user_id"]);
-const UUID_ID_TABLES = new Set(["tenants", "sources", "chunks", "conversations", "messages", "audit_log", "sales_leads"]);
+const UUID_ID_TABLES = new Set(["tenants", "sources", "chunks", "conversations", "messages", "audit_log", "sales_leads", "billing_offers"]);
 
 interface Unique { name: string; cols: string[]; where?: (r: Row) => boolean }
 interface Spec { unique: Unique[]; defaults: () => Row; tenant: boolean; nullableTenant?: boolean; refs?: { cols: [string, string]; table: string; to: [string, string] }[] }
@@ -94,6 +94,19 @@ export const SCHEMA: Record<string, Spec> = {
   ai_model_prices: { tenant: false, unique: [pk("ai_model_prices", ["model"])], defaults: () => ({ label: "", updated_at: now(), updated_by: null }) },
   // tenant_id is nullable in Postgres (global rows); the fake's tenant FK check skips null tenant ids for this table.
   audit_log: { tenant: true, nullableTenant: true, unique: [pk("audit_log", ["id"])], defaults: () => ({ id: randomUUID(), actor_user_id: null, detail: "", created_at: now() }) },
+  // Stripe billing (20261201120000_billing.sql). The CHECK constraints live in rules.ts (validate*), shared by both backends.
+  tenant_billing: {
+    tenant: true,
+    unique: [pk("tenant_billing", ["tenant_id"]), uq("tenant_billing", ["stripe_customer_id"]), uq("tenant_billing", ["stripe_subscription_id"])],
+    defaults: () => ({ stripe_customer_id: null, stripe_subscription_id: null, plan: null, status: null, price_id: null, amount: null, currency: null, current_period_end: null, cancel_at_period_end: false, last_event_at: null, updated_at: now() }),
+  },
+  billing_offers: {
+    tenant: true,
+    unique: [pk("billing_offers", ["id"]), { name: "uq_billing_offers_open", cols: ["tenant_id"], where: (r) => r.status === "open" }],
+    defaults: () => { const t = now(); return { id: randomUUID(), currency: "mxn", status: "open", created_by: "", created_at: t, updated_at: t }; },
+  },
+  tenant_tax_info: { tenant: true, unique: [pk("tenant_tax_info", ["tenant_id"])], defaults: () => ({ updated_at: now() }) },
+  stripe_events: { tenant: false, unique: [pk("stripe_events", ["id"])], defaults: () => ({ received_at: now() }) },
   rate_limits: { tenant: false, unique: [pk("rate_limits", ["key"])], defaults: () => ({}) },
   login_attempts: { tenant: false, unique: [pk("login_attempts", ["id"])], defaults: () => ({ id: bigId(), at: now() }) },
   engine_lookup_failures: { tenant: true, unique: [pk("engine_lookup_failures", ["id"])], defaults: () => ({ id: bigId(), at: now() }) },

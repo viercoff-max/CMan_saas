@@ -29,6 +29,9 @@ const PURGE_NOOP = { cutoff: "2999-01-01T00:00:00.000Z", maskCutoff: "2999-01-01
 /** Valid as a SQLite tenant id AND as a Supabase tenant slug. */
 export const tenantKey = (p: string) => `${p}-${randomUUID()}`;
 const OLD = "2000-01-01T00:00:00.000Z";
+const TAX = { rfc: "XAXX010101000", legalName: "Negocio Ejemplo SA de CV", taxRegime: "601", postalCode: "06600", cfdiUse: "G03", email: "facturas@example.test" };
+/** A unique Stripe-shaped id (cus_..., sub_..., price_...). */
+const sid = (p: string) => `${p}_${randomUUID().replace(/-/g, "")}`;
 
 export function defineDataStoreContract(t: ContractTarget): void {
   describe(`DataStore contract [${t.name}]`, () => {
@@ -42,6 +45,7 @@ export function defineDataStoreContract(t: ContractTarget): void {
     describe("tenant isolation", () => {
       let A: string, B: string;
       let bConv: string, bMsg: string, bSource: string;
+      let bCustomer = "", bSub = "", bPrice = "";
 
       beforeEach(async () => {
         A = await data.tenants.ensure(tenantKey("ta"), "Tenant A");
@@ -73,6 +77,11 @@ export function defineDataStoreContract(t: ContractTarget): void {
         await data.audit.log(B, "user-b", "test.action", "detail-b");
         await data.usage.record(B, { inputTokens: 100, outputTokens: 50, model: "claude-haiku-5-5", cacheReadTokens: 30 });
         await data.limiter.recordLookupFailure(B, "order-hash-b", "email-hash-b", Date.now(), 0);
+        bCustomer = sid("cus_B"); bSub = sid("sub_B"); bPrice = sid("price_B");
+        await data.billing.ensureCustomer(B, bCustomer);
+        await data.billing.save(B, { stripeSubscriptionId: bSub, plan: "business", status: "active", priceId: bPrice, amount: 49900, currency: "mxn", cancelAtPeriodEnd: false });
+        await data.billing.createOffer(B, { amount: 49900, currency: "mxn", stripePriceId: bPrice, createdBy: "platform-admin" });
+        await data.billing.saveTaxInfo(B, TAX);
       });
 
       it("A cannot read B: settings / brand / members", async () => {
@@ -193,6 +202,31 @@ export function defineDataStoreContract(t: ContractTarget): void {
         expect(await data.audit.find(B, { action: "test.action" })).toBe("detail-b");
         expect((await data.usage.get(B)).inputTokens).toBe(100);
         expect(await data.limiter.countLookupFailures(B, 0)).toBe(1);
+      });
+
+      it("A cannot read or change B: billing, offers and fiscal data", async () => {
+        expect(await data.billing.get(A)).toBeNull();
+        expect(await data.billing.openOffer(A)).toBeNull();
+        expect(await data.billing.getTaxInfo(A)).toBeNull();
+        expect(await data.billing.hasOfferPrice(A, bPrice)).toBe(false);
+        // A writes with B's ids: nothing is found, nothing changes.
+        expect(await data.billing.save(A, { status: "canceled", plan: null })).toBeNull(); // A has no billing row
+        expect(await data.billing.acceptOffer(A, bPrice)).toBe(false);
+        expect(await data.billing.cancelOffer(A)).toBeNull();
+        expect(await data.billing.deleteTaxInfo(A)).toBe(false);
+        // B's Stripe customer / subscription cannot be claimed by A.
+        await expect(data.billing.ensureCustomer(A, bCustomer)).rejects.toBeInstanceOf(DataConflictError);
+        const aCustomer = sid("cus_A");
+        await data.billing.ensureCustomer(A, aCustomer);
+        await expect(data.billing.save(A, { stripeSubscriptionId: bSub })).rejects.toBeInstanceOf(DataConflictError);
+        // The customer id maps to ITS tenant only.
+        expect(await data.billing.findTenantByCustomer(bCustomer)).toBe(B);
+        expect(await data.billing.findTenantByCustomer(aCustomer)).toBe(A);
+        expect(await data.billing.findTenantByCustomer(sid("cus_none"))).toBeNull();
+        // B is exactly as before.
+        expect(await data.billing.get(B)).toMatchObject({ stripeCustomerId: bCustomer, stripeSubscriptionId: bSub, plan: "business", status: "active", priceId: bPrice, amount: 49900 });
+        expect(await data.billing.openOffer(B)).toMatchObject({ stripePriceId: bPrice, status: "open", amount: 49900 });
+        expect(await data.billing.getTaxInfo(B)).toMatchObject({ rfc: TAX.rfc, legalName: TAX.legalName });
       });
 
       it("A's usage/limiter writes never count for B", async () => {
@@ -326,6 +360,93 @@ export function defineDataStoreContract(t: ContractTarget): void {
         await expect(data.salesLeads.create(lead({ message: "x".repeat(2001) }))).rejects.toBeInstanceOf(DataValidationError);
         await expect(data.salesLeads.create(lead({ companySize: "huge" }))).rejects.toBeInstanceOf(DataValidationError);
         await expect(data.salesLeads.create(lead({ plan: "gold" }))).rejects.toBeInstanceOf(DataValidationError);
+      });
+    });
+
+    describe("billing (Stripe subscriptions)", () => {
+      it("stores the customer once, keeps the first one, and routes it back to its tenant", async () => {
+        const T = await newTenant("bil"), U = await newTenant("bil2");
+        expect(await data.billing.get(T)).toBeNull();
+        const c1 = sid("cus");
+        expect(await data.billing.ensureCustomer(T, c1)).toBe(c1);
+        expect(await data.billing.ensureCustomer(T, sid("cus"))).toBe(c1); // a second customer never replaces the first
+        expect(await data.billing.get(T)).toMatchObject({ tenantId: T, stripeCustomerId: c1, stripeSubscriptionId: null, plan: null, status: null, cancelAtPeriodEnd: false });
+        await expect(data.billing.ensureCustomer(U, c1)).rejects.toBeInstanceOf(DataConflictError);
+        await expect(data.billing.ensureCustomer(U, "bad id!")).rejects.toBeInstanceOf(DataValidationError);
+        expect(await data.billing.findTenantByCustomer(c1)).toBe(T);
+        expect(await data.billing.findTenantByCustomer("bad id!")).toBeNull();
+      });
+
+      it("saves subscription fields, validates them and never lets two businesses share a subscription", async () => {
+        const T = await newTenant("bsv"), U = await newTenant("bsv2");
+        expect(await data.billing.save(T, { status: "active" })).toBeNull(); // no row yet
+        await data.billing.ensureCustomer(T, sid("cus")); await data.billing.ensureCustomer(U, sid("cus"));
+        const sub = sid("sub"), end = "2027-01-15T12:00:00.000Z", at = "2026-12-15T10:00:00.000Z";
+        const saved = await data.billing.save(T, { stripeSubscriptionId: sub, plan: "pro", status: "active", priceId: sid("price"), amount: 29900, currency: "MXN", currentPeriodEnd: end, cancelAtPeriodEnd: true, lastEventAt: at });
+        expect(saved).toMatchObject({ stripeSubscriptionId: sub, plan: "pro", status: "active", amount: 29900, currency: "mxn", currentPeriodEnd: end, cancelAtPeriodEnd: true, lastEventAt: at });
+        // A partial patch only touches what it names; null clears.
+        expect(await data.billing.save(T, { status: "past_due", cancelAtPeriodEnd: false })).toMatchObject({ plan: "pro", status: "past_due", cancelAtPeriodEnd: false, stripeSubscriptionId: sub });
+        expect(await data.billing.save(T, { plan: null })).toMatchObject({ plan: null, status: "past_due" });
+        for (const bad of [{ status: "weird" }, { plan: "free" }, { amount: -1 }, { amount: 1.5 }, { currency: "pesos" }, { stripeSubscriptionId: "no spaces" }, { currentPeriodEnd: "not a date" }])
+          await expect(data.billing.save(T, bad as never)).rejects.toBeInstanceOf(DataValidationError);
+        await expect(data.billing.save(U, { stripeSubscriptionId: sub })).rejects.toBeInstanceOf(DataConflictError);
+        expect(await data.billing.get(U)).toMatchObject({ stripeSubscriptionId: null });
+        // The platform console lists the businesses that have a subscription status (cross-tenant by design).
+        const listed = (await data.billing.listSubscribed()).map((b) => b.tenantId);
+        expect(listed).toContain(T);
+        expect(listed).not.toContain(U); // customer only, no status
+      });
+
+      it("offers: one open at a time, cancel, accept by price, and the price stays recognisable", async () => {
+        const T = await newTenant("bof");
+        const price = sid("price");
+        expect(await data.billing.openOffer(T)).toBeNull();
+        const o = await data.billing.createOffer(T, { amount: 59900, currency: "mxn", stripePriceId: price, createdBy: "admin-1" });
+        expect(o).toMatchObject({ tenantId: T, amount: 59900, currency: "mxn", stripePriceId: price, status: "open", createdBy: "admin-1" });
+        await expect(data.billing.createOffer(T, { amount: 100000, currency: "mxn", stripePriceId: sid("price"), createdBy: "x" })).rejects.toBeInstanceOf(DataConflictError);
+        for (const bad of [{ amount: 0 }, { amount: 999 }, { amount: 100_000_001 }, { amount: 10.5 }, { currency: "MXN" }, { stripePriceId: "bad id" }])
+          await expect(data.billing.createOffer(T, { amount: 59900, currency: "mxn", stripePriceId: sid("price"), createdBy: "x", ...bad })).rejects.toBeInstanceOf(DataValidationError);
+        expect(await data.billing.hasOfferPrice(T, price)).toBe(true);
+        expect(await data.billing.cancelOffer(T)).toMatchObject({ id: o.id, status: "canceled" });
+        expect(await data.billing.openOffer(T)).toBeNull();
+        expect(await data.billing.cancelOffer(T)).toBeNull();
+        expect(await data.billing.hasOfferPrice(T, price)).toBe(false); // canceled quotes are not recognised
+        // A new quote after cancelling; accepting needs the right price.
+        const price2 = sid("price");
+        await data.billing.createOffer(T, { amount: 65000, currency: "mxn", stripePriceId: price2, createdBy: "admin-1" });
+        expect(await data.billing.acceptOffer(T, price)).toBe(false);
+        expect(await data.billing.acceptOffer(T, price2)).toBe(true);
+        expect(await data.billing.acceptOffer(T, price2)).toBe(false); // no longer open
+        expect(await data.billing.openOffer(T)).toBeNull();
+        expect(await data.billing.hasOfferPrice(T, price2)).toBe(true); // accepted quotes still are
+        await data.billing.createOffer(T, { amount: 70000, currency: "mxn", stripePriceId: sid("price"), createdBy: "admin-1" }); // another one can be opened
+      });
+
+      it("fiscal data: validated, replaced as a whole, deletable", async () => {
+        const T = await newTenant("btx");
+        expect(await data.billing.getTaxInfo(T)).toBeNull();
+        const saved = await data.billing.saveTaxInfo(T, { ...TAX, rfc: " xaxx 010101 000 ", cfdiUse: "g03", email: "Facturas@Example.test", legalName: "  Negocio   Ejemplo  " });
+        expect(saved).toMatchObject({ tenantId: T, rfc: "XAXX010101000", cfdiUse: "G03", email: "facturas@example.test", legalName: "Negocio Ejemplo", taxRegime: "601", postalCode: "06600" });
+        expect((await data.billing.saveTaxInfo(T, { ...TAX, rfc: "GODE561231GR8", postalCode: "11000" })).rfc).toBe("GODE561231GR8");
+        expect(await data.billing.getTaxInfo(T)).toMatchObject({ rfc: "GODE561231GR8", postalCode: "11000" });
+        for (const bad of [{ rfc: "ABC" }, { rfc: "XAXX010101000000" }, { rfc: "XAXX010101-00" }, { legalName: "" }, { taxRegime: "60" }, { taxRegime: "6x1" }, { postalCode: "0660" }, { postalCode: "0660a" }, { cfdiUse: "G" }, { cfdiUse: "GGG03" }, { email: "no-es-correo" }])
+          await expect(data.billing.saveTaxInfo(T, { ...TAX, ...bad })).rejects.toBeInstanceOf(DataValidationError);
+        expect(await data.billing.getTaxInfo(T)).toMatchObject({ rfc: "GODE561231GR8" }); // a rejected save changed nothing
+        expect(await data.billing.deleteTaxInfo(T)).toBe(true);
+        expect(await data.billing.deleteTaxInfo(T)).toBe(false);
+        expect(await data.billing.getTaxInfo(T)).toBeNull();
+      });
+
+      it("webhook idempotency: an event id is claimed once, can be released, and old ids are purged", async () => {
+        const e = sid("evt");
+        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe(true);
+        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe(false);
+        await data.billing.releaseEvent(e);
+        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe(true);
+        await expect(data.billing.claimEvent("not-an-event", "x")).rejects.toBeInstanceOf(DataValidationError);
+        expect(await data.billing.purgeEventsBefore("2000-01-01T00:00:00.000Z")).toBe(0);
+        expect(await data.billing.purgeEventsBefore(new Date(Date.now() + 60_000).toISOString())).toBeGreaterThanOrEqual(1);
+        expect(await data.billing.claimEvent(e, "customer.subscription.updated")).toBe(true); // forgotten, so claimable again
       });
     });
 

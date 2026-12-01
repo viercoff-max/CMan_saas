@@ -26,10 +26,12 @@ export const legalHoldMaskDays = () => intEnv("LEGAL_HOLD_MASK_DAYS", 365, 30);
 export const outboxRetentionDays = () => intEnv("OUTBOX_RETENTION_DAYS", 30, 1);
 /** Sales contact requests from the public site (name, e-mail, phone). Default 365 days. */
 export const salesLeadRetentionDays = () => intEnv("SALES_LEAD_RETENTION_DAYS", 365, 30);
+/** Stripe webhook idempotency ids (event id + type only). Stripe retries events for up to 3 days, so 90 is ample. */
+export const STRIPE_EVENT_RETENTION_DAYS = 90;
 
 export type PurgeResult = {
   tenants: number; messagesDeleted: number; conversationsDeleted: number; messagesMasked: number;
-  outboxFilesDeleted: number; securityRowsDeleted: number; retentionDays: number; salesLeadsDeleted: number;
+  outboxFilesDeleted: number; securityRowsDeleted: number; retentionDays: number; salesLeadsDeleted: number; stripeEventsDeleted: number;
 };
 
 /**
@@ -43,7 +45,7 @@ export async function purgeOldData(tenantId?: string, now: Date = new Date()): P
   const days = retentionDays();
   const cutoff = new Date(now.getTime() - days * DAY_MS).toISOString();
   const maskCutoff = new Date(now.getTime() - legalHoldMaskDays() * DAY_MS).toISOString();
-  const res: PurgeResult = { tenants: 0, messagesDeleted: 0, conversationsDeleted: 0, messagesMasked: 0, outboxFilesDeleted: 0, securityRowsDeleted: 0, retentionDays: days, salesLeadsDeleted: 0 };
+  const res: PurgeResult = { tenants: 0, messagesDeleted: 0, conversationsDeleted: 0, messagesMasked: 0, outboxFilesDeleted: 0, securityRowsDeleted: 0, retentionDays: days, salesLeadsDeleted: 0, stripeEventsDeleted: 0 };
 
   const tenants = tenantId ? [tenantId] : await data.retention.tenantIds();
   for (const t of tenants) {
@@ -66,6 +68,8 @@ export async function purgeOldData(tenantId?: string, now: Date = new Date()): P
     res.securityRowsDeleted = await purgeSecurityRows(now.getTime());
     res.salesLeadsDeleted = await data.salesLeads.purgeBefore(new Date(now.getTime() - salesLeadRetentionDays() * DAY_MS).toISOString())
       .catch(() => { console.error("[retention] sales leads cleanup failed"); return 0; });
+    res.stripeEventsDeleted = await data.billing.purgeEventsBefore(new Date(now.getTime() - STRIPE_EVENT_RETENTION_DAYS * DAY_MS).toISOString())
+      .catch(() => { console.error("[retention] stripe events cleanup failed"); return 0; });
   }
   return res;
 }

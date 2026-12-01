@@ -224,6 +224,10 @@ describe("tenant scoping of every query the Supabase backend issued", () => {
     { name: "platformAdmins.list (global role)", match: (q) => q.table === "platform_admins" && q.kind === "select" && q.filters.length === 0 && q.columns === "user_id, created_at" },
     // Phase A: the platform's model price list (platform-level table, no tenant; read and edited by platform admins only).
     { name: "platform.modelPrices / setModelPrice (platform-level table, no tenant)", match: (q) => q.table === "ai_model_prices" },
+    // Stripe billing: the webhook finds the business by OUR stored customer id; the console lists subscriptions; event ids are platform-level.
+    { name: "billing.findTenantByCustomer (webhook routing)", match: (q) => q.table === "tenant_billing" && q.kind === "select" && has(q, "stripe_customer_id") && !has(q, "tenant_id") },
+    { name: "billing.listSubscribed (platform console)", match: (q) => q.table === "tenant_billing" && q.kind === "select" && has(q, "status", "in") && !has(q, "tenant_id") },
+    { name: "billing events (platform-level idempotency table, ids only)", match: (q) => q.table === "stripe_events" },
     { name: "salesLeads (platform-level table, no tenant)", match: (q) => q.table === "sales_leads" },
     { name: "audit.log (global row)", match: (q) => q.table === "audit_log" && q.kind === "insert" && !!q.rows?.length && q.rows.every((r) => r.tenant_id === null) },
   ];

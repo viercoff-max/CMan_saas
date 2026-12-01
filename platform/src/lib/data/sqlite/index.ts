@@ -11,11 +11,12 @@ import { customers, dashboardPrefs, events, notes } from "./team";
 import { push } from "./push";
 import { platform } from "./platform";
 import { salesLeads } from "./sales";
+import { billing } from "./billing";
 
 export function createSqliteStore(): DataStore {
   return {
     backend: "sqlite",
     salesLeads, tenants, platformAdmins, platform, members, users, settings, brand, sections, sources, chunks, conversations, messages, customers, notes, events, dashboardPrefs, push,
-    addons, channels, secrets, audit, usage, limiter, rateLimits, retention,
+    addons, channels, secrets, audit, usage, limiter, rateLimits, retention, billing,
   };
 }

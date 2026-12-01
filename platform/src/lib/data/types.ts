@@ -528,6 +528,83 @@ export interface SalesLeadsRepo {
   purgeBefore(cutoffIso: string): Promise<number>;
 }
 
+// ---------------- billing (Stripe subscriptions) ----------------
+export const SUBSCRIPTION_STATUSES = ["incomplete", "trialing", "active", "past_due", "canceled", "unpaid", "incomplete_expired", "paused"] as const;
+export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number];
+/** Paid plans a subscription can map to (the free plan has no subscription). */
+export type BillingPlan = "pro" | "business";
+/**
+ * One row per business that has a Stripe customer. The customer id is OUR mapping: a Stripe event is applied only to
+ * the business that owns its customer id here, never to a tenant id found in the event metadata. No card data.
+ */
+export interface TenantBilling {
+  tenantId: string;
+  stripeCustomerId: string | null;
+  stripeSubscriptionId: string | null;
+  plan: BillingPlan | null;
+  status: SubscriptionStatus | null;
+  priceId: string | null;
+  /** Smallest currency unit (centavos). */
+  amount: number | null;
+  /** Lower case ISO code ("mxn"). */
+  currency: string | null;
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  /** Creation time of the newest Stripe event applied (an older event never overwrites a newer state). */
+  lastEventAt: string | null;
+  updatedAt: string;
+}
+/** Subscription fields a webhook may write. `undefined` = leave as is, `null` = clear. */
+export interface BillingPatch {
+  stripeSubscriptionId?: string | null; plan?: BillingPlan | null; status?: SubscriptionStatus | null; priceId?: string | null;
+  amount?: number | null; currency?: string | null; currentPeriodEnd?: string | null; cancelAtPeriodEnd?: boolean; lastEventAt?: string | null;
+}
+export type OfferStatus = "open" | "accepted" | "canceled";
+/** A "Negocio" quote made by a platform admin: one monthly Stripe price for one business. At most one is open. */
+export interface BillingOffer {
+  id: string; tenantId: string; amount: number; currency: string; stripePriceId: string; status: OfferStatus;
+  createdAt: string; createdBy: string; updatedAt: string;
+}
+export interface BillingOfferInput { amount: number; currency: string; stripePriceId: string; createdBy: string }
+/** Fiscal data to issue a CFDI by hand. Personal data: deleted with the business, never logged. */
+export interface TaxInfo { tenantId: string; rfc: string; legalName: string; taxRegime: string; postalCode: string; cfdiUse: string; email: string; updatedAt: string }
+export type TaxInfoInput = Omit<TaxInfo, "tenantId" | "updatedAt">;
+export interface BillingRepo {
+  /** Tenant-scoped. null when the business has no Stripe customer yet. */
+  get(tenantId: string): Promise<TenantBilling | null>;
+  /**
+   * Stores this tenant's Stripe customer id when it has none (idempotent) and returns the id that is stored (an
+   * existing id is never replaced). DataConflictError when another tenant already owns `customerId`.
+   */
+  ensureCustomer(tenantId: string, customerId: string): Promise<string>;
+  /** CROSS-TENANT by design (Stripe webhook routing): the business that owns this Stripe customer, else null. */
+  findTenantByCustomer(customerId: string): Promise<string | null>;
+  /** Updates the subscription fields of an existing row; null when the business has no billing row. DataConflictError when the subscription id belongs to another tenant. */
+  save(tenantId: string, patch: BillingPatch): Promise<TenantBilling | null>;
+  /** CROSS-TENANT by design (platform console, after isPlatformAdmin): rows that have a subscription status, newest first, max 1000. */
+  listSubscribed(): Promise<TenantBilling[]>;
+  /** The open "Negocio" offer of this business, or null. */
+  openOffer(tenantId: string): Promise<BillingOffer | null>;
+  /** Throws DataConflictError("offer_open") when the business already has an open offer, DataValidationError on a bad amount. */
+  createOffer(tenantId: string, o: BillingOfferInput): Promise<BillingOffer>;
+  /** Open -> canceled. Returns the canceled offer or null when none was open. */
+  cancelOffer(tenantId: string): Promise<BillingOffer | null>;
+  /** Open -> accepted when the open offer has this Stripe price. */
+  acceptOffer(tenantId: string, stripePriceId: string): Promise<boolean>;
+  /** Does this business own an offer (any status) with this Stripe price? Lets the sync recognise its own price. */
+  hasOfferPrice(tenantId: string, stripePriceId: string): Promise<boolean>;
+  getTaxInfo(tenantId: string): Promise<TaxInfo | null>;
+  /** Validates (DataValidationError) and replaces the business's fiscal data. */
+  saveTaxInfo(tenantId: string, v: TaxInfoInput): Promise<TaxInfo>;
+  deleteTaxInfo(tenantId: string): Promise<boolean>;
+  /** Idempotency of the Stripe webhook (platform-level, ids only): true the first time an event id is seen. */
+  claimEvent(eventId: string, type: string): Promise<boolean>;
+  /** Forgets a claimed event (its processing failed, so Stripe's retry must run it again). */
+  releaseEvent(eventId: string): Promise<void>;
+  /** Deletes event ids received before `cutoffIso`; returns how many. */
+  purgeEventsBefore(cutoffIso: string): Promise<number>;
+}
+
 export interface DataStore {
   readonly backend: DataBackend;
   salesLeads: SalesLeadsRepo;
@@ -556,4 +633,5 @@ export interface DataStore {
   limiter: LimiterRepo;
   rateLimits: RateLimitsRepo;
   retention: RetentionRepo;
+  billing: BillingRepo;
 }

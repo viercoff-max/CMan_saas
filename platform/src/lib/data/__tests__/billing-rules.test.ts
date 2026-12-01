@@ -1,0 +1,101 @@
+// Billing pure rules (plan caps, offer amounts, fiscal data shapes, patch validation) and the parity between the
+// rules in code (SQLite + fake + both repos) and the Supabase migration 20261201120000_billing.sql.
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { DataValidationError } from "../errors";
+import {
+  PLAN_AI_CAPS, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS, hasLiveSubscription, planAiCap, validateBillingPatch, validateOfferAmount, validateTaxInfo,
+} from "../rules";
+import { SUBSCRIPTION_STATUSES } from "../types";
+
+describe("planAiCap", () => {
+  it("free keeps the backend's new-tenant cap; paid plans use the constants unless an env override is a valid whole number", () => {
+    expect(planAiCap("free", "supabase", {})).toBe(SUPABASE_FREE_TOKEN_CAP);
+    expect(planAiCap("free", "sqlite", {})).toBe(TENANT_DEFAULTS.aiMonthlyTokenCap);
+    expect(planAiCap("pro", "supabase", {})).toBe(PLAN_AI_CAPS.pro);
+    expect(planAiCap("business", "supabase", {})).toBe(PLAN_AI_CAPS.business);
+    expect(planAiCap("pro", "supabase", { AI_CAP_PRO: "4500000" })).toBe(4_500_000);
+    expect(planAiCap("business", "sqlite", { AI_CAP_BUSINESS: "20000000" })).toBe(20_000_000);
+    for (const bad of ["", "abc", "-5", "0", "1.5", "2000000000"]) expect(planAiCap("pro", "supabase", { AI_CAP_PRO: bad }), bad).toBe(PLAN_AI_CAPS.pro);
+    expect(PLAN_AI_CAPS.business).toBeGreaterThan(PLAN_AI_CAPS.pro);
+  });
+});
+
+describe("validateOfferAmount", () => {
+  it("accepts whole centavos between 10.00 and 1,000,000.00", () => {
+    expect(validateOfferAmount(1000)).toBe(1000);
+    expect(validateOfferAmount(49900)).toBe(49900);
+    expect(validateOfferAmount(100_000_000)).toBe(100_000_000);
+    for (const bad of [0, -1, 999, 100_000_001, 10.5, NaN, "5000", null]) expect(() => validateOfferAmount(bad)).toThrow(DataValidationError);
+  });
+});
+
+describe("validateTaxInfo", () => {
+  const ok = { rfc: "XAXX010101000", legalName: "Negocio SA de CV", taxRegime: "601", postalCode: "06600", cfdiUse: "G03", email: "facturas@example.test" };
+  it("normalises (RFC upper case without spaces, name spaces, e-mail lower case)", () => {
+    expect(validateTaxInfo({ ...ok, rfc: " gode 561231 gr8 ", legalName: " A   B ", email: " A@B.TEST ", cfdiUse: "p01" }))
+      .toMatchObject({ rfc: "GODE561231GR8", legalName: "A B", email: "a@b.test", cfdiUse: "P01" });
+    expect(validateTaxInfo({ ...ok, rfc: "ÑAB010101AB1" }).rfc).toBe("ÑAB010101AB1"); // 12 characters (company), with Ñ
+    expect(validateTaxInfo({ ...ok, rfc: "&AB010101AB1" }).rfc).toBe("&AB010101AB1");
+  });
+  it("rejects the wrong shapes", () => {
+    const field = (bad: Record<string, string>) => { try { validateTaxInfo({ ...ok, ...bad }); return "ok"; } catch (e) { return (e as DataValidationError).field; } };
+    expect(field({ rfc: "GODE561231GR" })).toBe("rfc"); // 12 chars but the person shape needs 4 letters + 6 digits + 3
+    expect(field({ rfc: "XAX010101000X1" })).toBe("rfc");
+    expect(field({ rfc: "XAXX01010100" })).toBe("rfc");
+    expect(field({ legalName: "   " })).toBe("legalName");
+    expect(field({ legalName: "x".repeat(255) })).toBe("legalName");
+    expect(field({ taxRegime: "60" })).toBe("taxRegime");
+    expect(field({ postalCode: "6600" })).toBe("postalCode");
+    expect(field({ cfdiUse: "GG3" })).toBe("cfdiUse");
+    expect(field({ email: "x" })).toBe("email");
+  });
+});
+
+describe("validateBillingPatch", () => {
+  it("keeps only what it validates, lower-cases the currency and normalises dates", () => {
+    expect(validateBillingPatch({ currency: "MXN", currentPeriodEnd: "2027-01-01T06:00:00-06:00", status: "active", cancelAtPeriodEnd: true }))
+      .toEqual({ currency: "mxn", currentPeriodEnd: "2027-01-01T12:00:00.000Z", status: "active", cancelAtPeriodEnd: true });
+    expect(validateBillingPatch({})).toEqual({});
+    for (const s of SUBSCRIPTION_STATUSES) expect(validateBillingPatch({ status: s }).status).toBe(s);
+    expect(() => validateBillingPatch({ cancelAtPeriodEnd: "yes" as never })).toThrow(DataValidationError);
+  });
+  it("hasLiveSubscription: the plan is controlled by Stripe while trialing, active or past_due", () => {
+    for (const s of ["trialing", "active", "past_due"]) expect(hasLiveSubscription(s)).toBe(true);
+    for (const s of ["canceled", "unpaid", "incomplete", "incomplete_expired", "paused", null, undefined]) expect(hasLiveSubscription(s)).toBe(false);
+  });
+});
+
+describe("billing migration parity", () => {
+  const sql = fs.readFileSync(path.join(process.cwd(), "supabase", "migrations", "20261201120000_billing.sql"), "utf8");
+  it("creates the four tables with RLS, no policies and no browser grants", () => {
+    for (const t of ["tenant_billing", "billing_offers", "tenant_tax_info", "stripe_events"]) {
+      expect(sql).toContain(`create table if not exists public.${t}`);
+      expect(sql).toContain(`alter table public.${t} enable row level security`);
+      expect(sql).toMatch(new RegExp(`revoke all on public\\.${t} from public, anon, authenticated`));
+      expect(sql).toMatch(new RegExp(`grant all on public\\.${t} to service_role`));
+    }
+    expect(sql).not.toMatch(/create policy/i);
+    expect(sql).not.toMatch(/\bdrop\b|alter table public\.(tenants|ai_usage|audit_log)/i); // additive only
+  });
+  it("tenant tables cascade with the business; at most one open offer; unique customer / subscription", () => {
+    expect(sql.match(/references public\.tenants\(id\) on delete cascade/g)).toHaveLength(3);
+    expect(sql).toContain("create unique index if not exists uq_billing_offers_open on public.billing_offers (tenant_id) where status = 'open'");
+    expect(sql).toMatch(/stripe_customer_id text unique/);
+    expect(sql).toMatch(/stripe_subscription_id text unique/);
+  });
+  it("the status and plan lists match the code", () => {
+    const m = /status text check \(status is null or status in \(([^)]+)\)\)/.exec(sql);
+    expect(m?.[1].split(",").map((x) => x.trim().replace(/'/g, ""))).toEqual([...SUBSCRIPTION_STATUSES]);
+    expect(sql).toContain("plan in ('pro', 'business')");
+    expect(sql).toContain("status in ('open', 'accepted', 'canceled')");
+  });
+  it("the fiscal-data CHECKs use the same shapes as validateTaxInfo", () => {
+    expect(sql).toContain("rfc ~ '^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$' and char_length(rfc) between 12 and 13");
+    expect(sql).toContain("tax_regime ~ '^[0-9]{3}$'");
+    expect(sql).toContain("postal_code ~ '^[0-9]{5}$'");
+    expect(sql).toContain("cfdi_use ~ '^[A-Z]{1,2}[0-9]{2}$'");
+    expect(sql).toContain("id ~ '^evt_[A-Za-z0-9_]{3,250}$'");
+  });
+});
