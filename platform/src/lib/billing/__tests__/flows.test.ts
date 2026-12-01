@@ -16,17 +16,19 @@ import { getData } from "@/lib/data";
 import { portalAction, saveTaxInfoAction, deleteTaxInfoAction, subscribeAction } from "@/app/(app)/billing/actions";
 import { openPortal, startCheckout, type BillingActor } from "../flows";
 import { cancelBusinessOffer, createBusinessOffer } from "../offers";
-import { getProPrice, setStripeForTests } from "../stripe";
+import { billingConfig, getProPrice, pastDueGraceDays, publicBaseUrl, setStripeForTests } from "../stripe";
+import { DEMO_ACTOR } from "@/lib/demo/content";
+import { DEMO_BUSINESS_ACTION } from "@/lib/demo/business";
 
-const ENV_KEYS = ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID", "STRIPE_BUSINESS_PRODUCT_ID"] as const;
+const ENV_KEYS = ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID", "STRIPE_BUSINESS_PRODUCT_ID", "STRIPE_TEST_OPEN", "PLATFORM_ADMIN_EMAILS", "PUBLIC_URL", "BILLING_PAST_DUE_GRACE_DAYS"] as const;
 const saved: Record<string, string | undefined> = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 afterAll(() => { for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
 const sid = (p: string) => `${p}_${randomUUID().replace(/-/g, "")}`;
 
 // ---------------------------------------------------------------- a fake Stripe SDK that records every call
-interface Calls { customers: unknown[][]; sessions: Record<string, unknown>[]; portals: Record<string, unknown>[]; pricesCreated: Record<string, unknown>[]; pricesUpdated: unknown[][]; retrieved: string[] }
+interface Calls { customers: unknown[][]; sessions: Record<string, unknown>[]; sessionOpts: Record<string, unknown>[]; lists: Record<string, unknown>[]; portals: Record<string, unknown>[]; pricesCreated: Record<string, unknown>[]; pricesUpdated: unknown[][]; retrieved: string[] }
 let calls: Calls;
-let behaviour: { failCheckout?: boolean; failPrices?: boolean; failCustomer?: boolean; proPrice?: Record<string, unknown> | "fail" };
+let behaviour: { existingSubs?: { status: string }[]; failList?: boolean; missingCustomer?: Set<string>; failCheckout?: boolean; failPrices?: boolean; failCustomer?: boolean; proPrice?: Record<string, unknown> | "fail" };
 function fakeStripe() {
   const stripe = {
     customers: { create: vi.fn(async (params: Record<string, unknown>, opts: unknown) => {
@@ -34,8 +36,14 @@ function fakeStripe() {
       if (behaviour.failCustomer) throw Object.assign(new Error("Customer exploded with secret@example.test"), { type: "StripeAPIError", code: "api_error" });
       return { id: sid("cus") };
     }) },
-    checkout: { sessions: { create: vi.fn(async (params: Record<string, unknown>) => {
-      calls.sessions.push(params);
+    subscriptions: { list: vi.fn(async (params: Record<string, unknown>) => {
+      calls.lists.push(params);
+      if (behaviour.failList) throw Object.assign(new Error("list failed"), { type: "StripeAPIError", code: "api_error" });
+      if (behaviour.missingCustomer?.has(String(params.customer))) throw Object.assign(new Error("No such customer"), { type: "StripeInvalidRequestError", code: "resource_missing", param: "customer" });
+      return { data: behaviour.existingSubs ?? [] };
+    }) },
+    checkout: { sessions: { create: vi.fn(async (params: Record<string, unknown>, opts?: Record<string, unknown>) => {
+      calls.sessions.push(params); calls.sessionOpts.push(opts ?? {});
       if (behaviour.failCheckout) throw Object.assign(new Error("Checkout exploded with secret@example.test"), { type: "StripeInvalidRequestError", code: "resource_missing" });
       return { id: sid("cs_test"), url: `https://checkout.stripe.test/c/${sid("pay")}` };
     }) } },
@@ -55,10 +63,11 @@ function fakeStripe() {
 
 const PRO = "price_pro_for_tests", BIZ = "prod_business_for_tests";
 beforeEach(() => {
-  calls = { customers: [], sessions: [], portals: [], pricesCreated: [], pricesUpdated: [], retrieved: [] };
+  calls = { customers: [], sessions: [], sessionOpts: [], lists: [], portals: [], pricesCreated: [], pricesUpdated: [], retrieved: [] };
   behaviour = {};
-  Object.assign(process.env, { STRIPE_SECRET_KEY: "sk_test_dummy_key_not_real", STRIPE_PRO_PRICE_ID: PRO, STRIPE_BUSINESS_PRODUCT_ID: BIZ });
-  delete process.env.STRIPE_WEBHOOK_SECRET;
+  for (const k of ENV_KEYS) delete process.env[k];
+  // Test keys with the payment screens open (STRIPE_TEST_OPEN) unless a test says otherwise.
+  Object.assign(process.env, { STRIPE_SECRET_KEY: "sk_test_dummy_key_not_real", STRIPE_PRO_PRICE_ID: PRO, STRIPE_BUSINESS_PRODUCT_ID: BIZ, STRIPE_TEST_OPEN: "1", PUBLIC_URL: "https://inbox.test" });
   setStripeForTests(fakeStripe());
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -224,13 +233,15 @@ describe("server actions (role gate and redirects)", () => {
   it("fiscal data: owner and admin can save and delete; an agent cannot; invalid data says which field", async () => {
     const t = await newTenant("Action Tax");
     const admin = await addUser(t.tenantId, "admin"), agent = await addUser(t.tenantId, "agent");
-    const ok = { rfc: "xaxx010101000", legalName: "Negocio Ejemplo", taxRegime: "601", postalCode: "06600", cfdiUse: "G03", email: "facturas@example.test" };
+    const ok = { rfc: "xaxx010101000", legalName: "Negocio Ejemplo", taxRegime: "612", postalCode: "06600", cfdiUse: "G03", email: "facturas@example.test" };
     asUser(agent);
     expect(await thrownStatus(saveTaxInfoAction({ status: "idle" }, form(ok)))).toBe(403);
     asUser(admin);
     expect(await saveTaxInfoAction({ status: "idle" }, form({ ...ok, rfc: "123" }))).toEqual({ status: "invalid", field: "rfc" });
     expect(await saveTaxInfoAction({ status: "idle" }, form({ ...ok, postalCode: "66" }))).toEqual({ status: "invalid", field: "postalCode" });
     expect(await saveTaxInfoAction({ status: "idle" }, form({ ...ok, taxRegime: "6" }))).toEqual({ status: "invalid", field: "taxRegime" });
+    expect(await saveTaxInfoAction({ status: "idle" }, form({ ...ok, taxRegime: "601" }))).toEqual({ status: "invalid", field: "taxRegime" }); // a company regime on a person's RFC
+    expect(await saveTaxInfoAction({ status: "idle" }, form({ ...ok, rfc: "XAXX011301000" }))).toEqual({ status: "invalid", field: "rfc" }); // month 13
     expect(await saveTaxInfoAction({ status: "idle" }, form({ ...ok, cfdiUse: "" }))).toEqual({ status: "invalid", field: "cfdiUse" });
     expect(await getData().billing.getTaxInfo(t.tenantId)).toBeNull();
     expect(await saveTaxInfoAction({ status: "idle" }, form(ok))).toEqual({ status: "saved" });
@@ -247,7 +258,7 @@ describe("server actions (role gate and redirects)", () => {
   });
   it("one business's fiscal data is never written to or read from another", async () => {
     const A = await newTenant("Tax A"), B = await newTenant("Tax B");
-    const ok = { rfc: "XAXX010101000", legalName: "Solo de A", taxRegime: "601", postalCode: "06600", cfdiUse: "G03", email: "a@example.test" };
+    const ok = { rfc: "XAXX010101000", legalName: "Solo de A", taxRegime: "612", postalCode: "06600", cfdiUse: "G03", email: "a@example.test" };
     asUser(await addUser(A.tenantId, "owner"));
     await saveTaxInfoAction({ status: "idle" }, form({ ...ok, tenantId: B.tenantId }));
     expect(await getData().billing.getTaxInfo(A.tenantId)).toMatchObject({ legalName: "Solo de A" });
@@ -336,5 +347,211 @@ describe("getProPrice", () => {
     expect(calls.retrieved).toHaveLength(0);
     delete process.env.STRIPE_SECRET_KEY; setStripeForTests(null);
     expect(await getProPrice(Date.now() + 5_000_000_000)).toBeNull();
+  });
+});
+
+// ================================================================== review fixes
+const sub = (status: string) => ({ status });
+const addOwner = async (t: TestTenant) => addUser(t.tenantId, "owner");
+
+describe("never a second subscription (H1)", () => {
+  it("before creating a session it lists the customer's subscriptions at Stripe; any live one sends the owner to the Portal", async () => {
+    for (const status of ["active", "trialing", "past_due", "unpaid", "incomplete", "paused"]) {
+      const t = await newTenant(`Dup ${status}`);
+      behaviour.existingSubs = [sub("canceled"), sub(status)];
+      const before = calls.sessions.length;
+      const r = await startCheckout(actor(t), "pro", BASE);
+      expect((r as { url: string }).url, status).toMatch(/^https:\/\/billing\.stripe\.test\//);
+      expect(calls.sessions.length, status).toBe(before); // no Checkout session
+      const customer = (await getData().billing.get(t.tenantId))?.stripeCustomerId;
+      expect(calls.lists.at(-1)).toEqual({ customer, status: "all", limit: 100 });
+      expect(calls.portals.at(-1)).toEqual({ customer, return_url: `${BASE}/billing` });
+    }
+  });
+  it("cancelled and expired subscriptions do not block; a failing list fails closed (no session)", async () => {
+    const t = await newTenant("Dup ended");
+    behaviour.existingSubs = [sub("canceled"), sub("incomplete_expired")];
+    expect(await startCheckout(actor(t), "pro", BASE)).toMatchObject({ ok: true });
+    expect(calls.sessions).toHaveLength(1);
+    behaviour.failList = true;
+    const t2 = await newTenant("Dup list fails");
+    expect(await startCheckout(actor(t2), "pro", BASE)).toEqual({ ok: false, error: "failed" });
+    expect(calls.sessions).toHaveLength(1);
+  });
+  it("the session is created with an idempotency key per business + plan + price + 10-minute window", async () => {
+    const t = await newTenant("Idem key");
+    const t0 = Date.UTC(2026, 11, 1, 10, 0, 0);
+    await startCheckout(actor(t), "pro", BASE, t0);
+    await startCheckout(actor(t), "pro", BASE, t0 + 5 * 60_000); // double click: the same key = the same session
+    await startCheckout(actor(t), "pro", BASE, t0 + 11 * 60_000); // a later attempt: a new key
+    const keys = calls.sessionOpts.map((o) => o.idempotencyKey as string);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(keys[0]).toBe(`momentia-checkout-${t.tenantId}-pro-${PRO}-${Math.floor(t0 / 600_000)}`);
+    // Another plan or another business never shares a key.
+    const o = await newTenant("Idem other");
+    await startCheckout(actor(o), "pro", BASE, t0);
+    expect(calls.sessionOpts.at(-1)?.idempotencyKey).not.toBe(keys[0]);
+  });
+});
+
+describe("a customer deleted at Stripe is recreated and re-linked", () => {
+  it("subscriptions.list says 'No such customer': a new customer replaces the old one and the flow continues once", async () => {
+    const t = await newTenant("Deleted customer");
+    const old = sid("cus");
+    await getData().billing.ensureCustomer(t.tenantId, old, false);
+    behaviour.missingCustomer = new Set([old]);
+    const r = await startCheckout(actor(t), "pro", BASE);
+    expect(r).toMatchObject({ ok: true });
+    const row = await getData().billing.get(t.tenantId);
+    expect(row?.stripeCustomerId).not.toBe(old);
+    expect(row?.stripeCustomerId).toMatch(/^cus_/);
+    expect(calls.customers).toHaveLength(1);
+    expect(calls.customers[0][1]).toEqual({ idempotencyKey: `momentia-customer-${t.tenantId}-after-${old}` });
+    expect(calls.sessions).toHaveLength(1);
+    expect(calls.sessions[0].customer).toBe(row?.stripeCustomerId);
+    expect(await getData().billing.findTenantByCustomer(old)).toBeNull();
+  });
+  it("it does not loop: a second 'missing customer' is a failure, and a missing PRICE never replaces a good customer", async () => {
+    const t = await newTenant("Deleted twice");
+    const old = sid("cus");
+    await getData().billing.ensureCustomer(t.tenantId, old, false);
+    vi.mocked((await import("../stripe")).getStripe().subscriptions.list).mockRejectedValue(Object.assign(new Error("No such customer"), { code: "resource_missing", param: "customer" }));
+    expect(await startCheckout(actor(t), "pro", BASE)).toEqual({ ok: false, error: "failed" });
+    expect(calls.customers).toHaveLength(1); // recreated once, never again
+    const u = await newTenant("Missing price");
+    const good = sid("cus");
+    await getData().billing.ensureCustomer(u.tenantId, good, false);
+    vi.mocked((await import("../stripe")).getStripe().subscriptions.list).mockRejectedValue(Object.assign(new Error("No such price"), { code: "resource_missing", param: "line_items[0][price]" }));
+    expect(await startCheckout(actor(u), "pro", BASE)).toEqual({ ok: false, error: "failed" });
+    expect((await getData().billing.get(u.tenantId))?.stripeCustomerId).toBe(good);
+  });
+  it("the portal of a deleted customer says there is nothing to manage", async () => {
+    const t = await newTenant("Portal deleted");
+    await getData().billing.ensureCustomer(t.tenantId, sid("cus"), false);
+    vi.mocked((await import("../stripe")).getStripe().billingPortal.sessions.create).mockRejectedValue(Object.assign(new Error("No such customer"), { code: "resource_missing", param: "customer" }));
+    expect(await openPortal(actor(t), BASE)).toEqual({ ok: false, error: "no_customer" });
+  });
+  it("the customer's Stripe mode is recorded when it is created", async () => {
+    const t = await newTenant("Mode recorded");
+    await startCheckout(actor(t), "pro", BASE);
+    expect((await getData().billing.get(t.tenantId))?.livemode).toBe(false); // sk_test_
+    process.env.STRIPE_SECRET_KEY = "sk_live_dummy_not_real";
+    const u = await newTenant("Mode recorded live");
+    await startCheckout(actor(u), "pro", BASE);
+    expect((await getData().billing.get(u.tenantId))?.livemode).toBe(true);
+  });
+});
+
+describe("demo businesses cannot pay (H4)", () => {
+  it("a demo business gets 'demo' and Stripe is never touched", async () => {
+    const t = await newTenant("Demo pay");
+    await getData().audit.log(t.tenantId, DEMO_ACTOR, DEMO_BUSINESS_ACTION, "template:cocina");
+    expect(await startCheckout(actor(t), "pro", BASE)).toEqual({ ok: false, error: "demo" });
+    expect(calls.customers.length + calls.lists.length + calls.sessions.length).toBe(0);
+    expect(await getData().billing.get(t.tenantId)).toBeNull();
+  });
+});
+
+describe("test keys never reach a real customer (H3)", () => {
+  const asAdminOwner = async (name: string) => {
+    const t = await newTenant(name);
+    const owner = await addOwner(t);
+    process.env.PLATFORM_ADMIN_EMAILS = `owner-${owner.userId}@example.test`;
+    return { t, owner };
+  };
+  it("test key, no STRIPE_TEST_OPEN: an ordinary owner is refused (checkout and portal); a platform admin can test", async () => {
+    delete process.env.STRIPE_TEST_OPEN;
+    const t = await newTenant("Test closed");
+    const owner = await addOwner(t);
+    const a = actor(t, { userId: owner.userId });
+    expect(await startCheckout(a, "pro", BASE)).toEqual({ ok: false, error: "test_mode" });
+    expect(await openPortal(a, BASE)).toEqual({ ok: false, error: "test_mode" });
+    expect(calls.customers.length + calls.sessions.length + calls.portals.length).toBe(0);
+    const ad = await asAdminOwner("Test admin");
+    expect(await startCheckout(actor(ad.t, { userId: ad.owner.userId }), "pro", BASE)).toMatchObject({ ok: true });
+  });
+  it("STRIPE_TEST_OPEN=1 opens it to everyone; live keys never need it", async () => {
+    const t = await newTenant("Test open");
+    const o = await addOwner(t);
+    expect(await startCheckout(actor(t, { userId: o.userId }), "pro", BASE)).toMatchObject({ ok: true }); // STRIPE_TEST_OPEN=1 from beforeEach
+    delete process.env.STRIPE_TEST_OPEN;
+    process.env.STRIPE_SECRET_KEY = "sk_live_dummy_not_real";
+    const u = await newTenant("Live key");
+    const uo = await addOwner(u);
+    expect(await startCheckout(actor(u, { userId: uo.userId }), "pro", BASE)).toMatchObject({ ok: true });
+  });
+  it("the server actions enforce it too (a forged POST cannot skip the hidden button)", async () => {
+    delete process.env.STRIPE_TEST_OPEN;
+    const t = await newTenant("Action closed");
+    const owner = await addOwner(t);
+    asUser(owner);
+    const f = new FormData(); f.set("plan", "pro");
+    expect(await digestOf(subscribeAction(f))).toMatch(/billing_error=test_mode/);
+    expect(await digestOf(portalAction())).toMatch(/billing_error=test_mode/);
+    expect(calls.sessions).toHaveLength(0);
+  });
+});
+
+describe("return URLs come from PUBLIC_URL only (no Host-header fallback)", () => {
+  it("publicBaseUrl accepts https (and localhost over http) and nothing else", () => {
+    expect(publicBaseUrl({ PUBLIC_URL: "https://holaconversa.com/" })).toBe("https://holaconversa.com");
+    expect(publicBaseUrl({ PUBLIC_URL: "http://localhost:3000" })).toBe("http://localhost:3000");
+    for (const bad of ["", "http://holaconversa.com", "holaconversa.com", "https://", "ftp://x.test", "https://a.test/path", "javascript:alert(1)"]) expect(publicBaseUrl({ PUBLIC_URL: bad }), bad).toBe("");
+    expect(publicBaseUrl({})).toBe("");
+  });
+  it("without a base URL both flows are 'not_configured' and nothing reaches Stripe; the actions use PUBLIC_URL, never the request", async () => {
+    const t = await newTenant("No base");
+    expect(await startCheckout(actor(t), "pro", "")).toEqual({ ok: false, error: "not_configured" });
+    expect(await openPortal(actor(t), "")).toEqual({ ok: false, error: "not_configured" });
+    expect(calls.customers.length + calls.sessions.length).toBe(0);
+    const owner = await addOwner(t);
+    asUser(owner);
+    process.env.PUBLIC_URL = "http://not-https.example";
+    const f = new FormData(); f.set("plan", "pro");
+    expect(await digestOf(subscribeAction(f))).toMatch(/billing_error=not_configured/);
+    process.env.PUBLIC_URL = "https://holaconversa.example";
+    await digestOf(subscribeAction(f));
+    expect(calls.sessions.at(-1)).toMatchObject({ success_url: "https://holaconversa.example/billing?checkout=success", cancel_url: "https://holaconversa.example/billing?checkout=canceled" });
+  });
+  it("billingConfig says exactly which variable is missing (names only)", () => {
+    expect(billingConfig({})).toEqual({ enabled: false, mode: null, missing: [], quotesReady: false });
+    expect(billingConfig({ STRIPE_SECRET_KEY: "sk_test_x" })).toMatchObject({ enabled: true, mode: "test", missing: ["STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID", "PUBLIC_URL"], quotesReady: false });
+    expect(billingConfig({ STRIPE_SECRET_KEY: "sk_live_x", STRIPE_WEBHOOK_SECRET: "w", STRIPE_PRO_PRICE_ID: "p", PUBLIC_URL: "https://a.test", STRIPE_BUSINESS_PRODUCT_ID: "prod_1" }))
+      .toEqual({ enabled: true, mode: "live", missing: [], quotesReady: true });
+    expect(JSON.stringify(billingConfig({ STRIPE_SECRET_KEY: "sk_test_secretvalue" }))).not.toContain("secretvalue");
+  });
+  it("the past-due grace is 14 days unless BILLING_PAST_DUE_GRACE_DAYS is a valid number (empty is not zero)", () => {
+    expect(pastDueGraceDays({})).toBe(14);
+    expect(pastDueGraceDays({ BILLING_PAST_DUE_GRACE_DAYS: "" })).toBe(14);
+    expect(pastDueGraceDays({ BILLING_PAST_DUE_GRACE_DAYS: "7" })).toBe(7);
+    expect(pastDueGraceDays({ BILLING_PAST_DUE_GRACE_DAYS: "0" })).toBe(0);
+    for (const bad of ["abc", "-1", "1.5", "91"]) expect(pastDueGraceDays({ BILLING_PAST_DUE_GRACE_DAYS: bad }), bad).toBe(14);
+  });
+});
+
+describe("fiscal data actions need billing on (and audit only real deletions)", () => {
+  const form = (o: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.set(k, v); return f; };
+  const ok = { rfc: "XAXX010101000", legalName: "Negocio Ejemplo", taxRegime: "612", postalCode: "06600", cfdiUse: "G03", email: "facturas@example.test" };
+  it("with billing off (or test mode closed) saving and deleting are refused and nothing is stored", async () => {
+    const t = await newTenant("Tax off");
+    const admin = await addUser(t.tenantId, "admin");
+    asUser(admin);
+    delete process.env.STRIPE_SECRET_KEY; setStripeForTests(null);
+    expect(await saveTaxInfoAction({ status: "idle" }, form(ok))).toEqual({ status: "failed" });
+    expect(await getData().billing.getTaxInfo(t.tenantId)).toBeNull();
+    process.env.STRIPE_SECRET_KEY = "sk_test_dummy_key_not_real"; delete process.env.STRIPE_TEST_OPEN; setStripeForTests(fakeStripe());
+    expect(await saveTaxInfoAction({ status: "idle" }, form(ok))).toEqual({ status: "failed" });
+    expect(await getData().billing.getTaxInfo(t.tenantId)).toBeNull();
+  });
+  it("deleting when there is nothing to delete writes no audit row", async () => {
+    const t = await newTenant("Tax audit");
+    asUser(await addUser(t.tenantId, "owner"));
+    expect(await deleteTaxInfoAction()).toEqual({ status: "deleted" });
+    expect(await getData().audit.list(t.tenantId, { action: "billing.tax_info_deleted" })).toHaveLength(0);
+    await saveTaxInfoAction({ status: "idle" }, form(ok));
+    await deleteTaxInfoAction();
+    await deleteTaxInfoAction();
+    expect(await getData().audit.list(t.tenantId, { action: "billing.tax_info_deleted" })).toHaveLength(1);
   });
 });

@@ -5,7 +5,7 @@
 //   answers 500 so Stripe retries.
 // Logs carry the event id, its type and short codes only: never amounts, e-mails, names or tax data.
 import { getData } from "@/lib/data";
-import { billingEnabled, errorCode, getStripe, webhookSecret } from "@/lib/billing/stripe";
+import { billingEnabled, errorCode, getStripe, STRIPE_API_VERSION, webhookSecret } from "@/lib/billing/stripe";
 import { applyStripeEvent, STRIPE_EVENT_TYPES } from "@/lib/billing/webhook";
 
 export const dynamic = "force-dynamic";
@@ -37,20 +37,28 @@ export async function POST(req: Request) {
   }
 
   if (!(STRIPE_EVENT_TYPES as readonly string[]).includes(event.type)) return json(200, { received: true });
+  // The state is read from Stripe with our pinned API version, so the endpoint's version only matters for the payload ids we use.
+  if (event.api_version && event.api_version !== STRIPE_API_VERSION) console.warn(`[stripe webhook] event=${event.id} api_version_mismatch`);
   const data = getData();
   try {
-    if (!(await data.billing.claimEvent(event.id, event.type))) return json(200, { received: true, duplicate: true });
+    const claim = await data.billing.claimEvent(event.id, event.type);
+    if (claim === "duplicate") return json(200, { received: true, duplicate: true });
+    if (claim === "processing") return json(409, { error: "processing" }); // another delivery is on it: Stripe retries later
   } catch (e) {
     console.error(`[stripe webhook] event=${event.id} type=${event.type} claim_failed=${errorCode(e)}`);
     return json(500, { error: "failed" });
   }
   try {
     const out = await applyStripeEvent(event);
-    console.info(`[stripe webhook] event=${event.id} type=${event.type} ${out.applied ? "applied" : "ignored"}=${out.code}`);
+    await data.billing.completeEvent(event.id);
+    const log = out.code === "livemode_mismatch" ? console.warn : console.info;
+    log(`[stripe webhook] event=${event.id} type=${event.type} ${out.applied ? "applied" : "ignored"}=${out.code}`);
     return json(200, { received: true });
   } catch (e) {
     console.error(`[stripe webhook] event=${event.id} type=${event.type} failed=${errorCode(e)}`);
-    await data.billing.releaseEvent(event.id).catch(() => undefined); // Stripe retries and the event is processed again
+    // Stripe retries and the event is processed again. If the release itself fails the row stays "processing" and can be
+    // claimed again after 5 minutes, so the event is never lost.
+    await data.billing.releaseEvent(event.id).catch(() => undefined);
     return json(500, { error: "failed" });
   }
 }

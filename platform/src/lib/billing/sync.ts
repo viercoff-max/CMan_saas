@@ -1,6 +1,6 @@
-// Pure subscription-state logic (no I/O): turns a Stripe subscription into what we store and which plan the business
-// gets. Everything that can go wrong lives here so it is unit-tested without Stripe or a database.
-// No amounts, e-mails or tax data are ever logged from here (it does not log at all).
+// Pure subscription-state logic (no I/O): turns a Stripe subscription (always the one just RETRIEVED from Stripe, never
+// an event payload) into what we store and which plan the business gets. Everything that can go wrong lives here so it
+// is unit-tested without Stripe or a database. No amounts, e-mails or tax data are ever logged from here.
 import type Stripe from "stripe";
 import { isSubscriptionStatus } from "../data/rules";
 import type { BillingPatch, BillingPlan, SubscriptionStatus, TenantPlan } from "../data/types";
@@ -17,6 +17,9 @@ export interface SubscriptionSnapshot {
   currency: string | null;
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;
+  /** When it ends: the set cancel_at date, or the period end when it cancels at the period end. null = it renews. */
+  cancelAt: string | null;
+  livemode: boolean | null;
 }
 
 const idOf = (v: unknown): string | null => {
@@ -24,6 +27,7 @@ const idOf = (v: unknown): string | null => {
   const id = (v as { id?: unknown } | null | undefined)?.id;
   return typeof id === "string" && id ? id : null;
 };
+const isoOfSec = (n: unknown): string | null => (typeof n === "number" && n > 0 ? new Date(n * 1000).toISOString() : null);
 
 /** null = the object is not a usable subscription (no id / customer / known status): the event is ignored. */
 export function snapshotFromSubscription(sub: Stripe.Subscription): SubscriptionSnapshot | null {
@@ -33,15 +37,18 @@ export function snapshotFromSubscription(sub: Stripe.Subscription): Subscription
   const price = item?.price;
   // In this API version the billing period lives on the subscription item; the newest item end wins.
   const ends = (sub.items?.data ?? []).map((i) => i.current_period_end).filter((n): n is number => typeof n === "number" && n > 0);
-  const end = ends.length ? Math.max(...ends) : null;
+  const currentPeriodEnd = ends.length ? isoOfSec(Math.max(...ends)) : null;
+  const cancelAt = isoOfSec(sub.cancel_at);
   return {
     subscriptionId, customerId, status: sub.status,
     priceId: idOf(price), productId: idOf(price?.product),
     amount: typeof price?.unit_amount === "number" && price.unit_amount >= 0 ? Math.floor(price.unit_amount) : null,
     currency: typeof price?.currency === "string" && /^[A-Za-z]{3}$/.test(price.currency) ? price.currency.toLowerCase() : null,
-    currentPeriodEnd: end ? new Date(end * 1000).toISOString() : null,
+    currentPeriodEnd,
     // "Cancel at the end of the period" and "cancel on a set date" both mean it will not renew.
-    cancelAtPeriodEnd: sub.cancel_at_period_end === true || (typeof sub.cancel_at === "number" && sub.cancel_at > 0),
+    cancelAtPeriodEnd: sub.cancel_at_period_end === true || cancelAt !== null,
+    cancelAt: cancelAt ?? (sub.cancel_at_period_end === true ? currentPeriodEnd : null),
+    livemode: typeof (sub as { livemode?: unknown }).livemode === "boolean" ? (sub as { livemode: boolean }).livemode : null,
   };
 }
 
@@ -63,25 +70,28 @@ export function planOfSnapshot(s: Pick<SubscriptionSnapshot, "priceId" | "produc
   return null;
 }
 
-/**
- * The plan a business should have for a subscription status:
- *  - active / trialing: the subscription's plan; past_due: the same (Stripe retries the payment);
- *  - canceled / unpaid / incomplete_expired: the free plan (data is never deleted);
- *  - incomplete / paused (or an unknown plan): null = leave the business's plan as it is.
- */
-export function tenantPlanFor(status: SubscriptionStatus, plan: BillingPlan | null): TenantPlan | null {
-  switch (status) {
-    case "active": case "trialing": case "past_due": return plan;
-    case "canceled": case "unpaid": case "incomplete_expired": return "free";
-    default: return null;
-  }
+const DAY_MS = 86_400_000;
+/** A past_due subscription keeps its plan for `graceDays` from the first time we saw it past_due (Stripe retries meanwhile). */
+export function graceExpired(pastDueSince: string | null, now: Date, graceDays: number): boolean {
+  if (!pastDueSince) return false;
+  const since = Date.parse(pastDueSince);
+  return Number.isFinite(since) && now.getTime() >= since + graceDays * DAY_MS;
 }
 
-/** An event older than the state we already applied must not overwrite it (Stripe does not guarantee ordering). */
-export function isStaleEvent(storedLastEventAt: string | null, eventCreatedSec: number): boolean {
-  if (!storedLastEventAt) return false;
-  const stored = Date.parse(storedLastEventAt);
-  return Number.isFinite(stored) && eventCreatedSec * 1000 < stored;
+/**
+ * The plan a business should have for a subscription status:
+ *  - active / trialing: the subscription's plan;
+ *  - past_due: the same during the grace period, then the free plan;
+ *  - canceled / unpaid / incomplete_expired / paused: the free plan (data is never deleted);
+ *  - incomplete (or an unknown plan): null = leave the business's plan as it is.
+ */
+export function tenantPlanFor(status: SubscriptionStatus, plan: BillingPlan | null, pastDueGraceExpired = false): TenantPlan | null {
+  switch (status) {
+    case "active": case "trialing": return plan;
+    case "past_due": return pastDueGraceExpired ? "free" : plan;
+    case "canceled": case "unpaid": case "incomplete_expired": case "paused": return "free";
+    default: return null;
+  }
 }
 
 export interface SubscriptionDecision {
@@ -92,27 +102,23 @@ export interface SubscriptionDecision {
   acceptOfferPrice: string | null;
 }
 
-/** `deleted` forces the status to canceled even if the payload still says otherwise. */
-export function decideSubscription(s: SubscriptionSnapshot, plan: BillingPlan | null, eventCreatedSec: number, deleted = false): SubscriptionDecision {
-  const status: SubscriptionStatus = deleted ? "canceled" : s.status;
+/**
+ * `prevPastDueSince` is what we stored before (to keep the first-seen time while it stays past_due); `deleted` forces the
+ * status to canceled even if the payload still says otherwise.
+ */
+export function decideSubscription(s: SubscriptionSnapshot, plan: BillingPlan | null, now: Date, opts: { deleted?: boolean; prevPastDueSince?: string | null; graceDays?: number } = {}): SubscriptionDecision {
+  const status: SubscriptionStatus = opts.deleted ? "canceled" : s.status;
+  const pastDueSince = status === "past_due" ? (opts.prevPastDueSince ?? now.toISOString()) : null;
+  const expired = status === "past_due" && graceExpired(pastDueSince, now, opts.graceDays ?? 14);
   return {
     patch: {
       stripeSubscriptionId: s.subscriptionId, status, priceId: s.priceId, amount: s.amount, currency: s.currency,
-      currentPeriodEnd: s.currentPeriodEnd, cancelAtPeriodEnd: deleted ? false : s.cancelAtPeriodEnd,
-      lastEventAt: new Date(eventCreatedSec * 1000).toISOString(),
+      currentPeriodEnd: s.currentPeriodEnd, cancelAtPeriodEnd: opts.deleted ? false : s.cancelAtPeriodEnd, cancelAt: opts.deleted ? null : s.cancelAt,
+      pastDueSince, ...(s.livemode !== null ? { livemode: s.livemode } : {}),
       // Keep the last known plan when the price is unrecognised (undefined = leave as is).
       ...(plan ? { plan } : {}),
     },
-    tenantPlan: tenantPlanFor(status, plan),
+    tenantPlan: tenantPlanFor(status, plan, expired),
     acceptOfferPrice: (status === "active" || status === "trialing") && plan === "business" ? s.priceId : null,
   };
-}
-
-/** invoice.payment_failed: a live subscription that could not be charged becomes past_due (never revives a canceled one). */
-export function statusAfterPaymentFailed(current: SubscriptionStatus | null): SubscriptionStatus | null {
-  return current === "active" || current === "trialing" ? "past_due" : null;
-}
-/** invoice.paid: a past_due subscription is paid again. */
-export function statusAfterInvoicePaid(current: SubscriptionStatus | null): SubscriptionStatus | null {
-  return current === "past_due" ? "active" : null;
 }

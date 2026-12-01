@@ -4,8 +4,8 @@ import type Stripe from "stripe";
 import { SUBSCRIPTION_STATUSES, type SubscriptionStatus } from "@/lib/data/types";
 import { fmtDay, formatMoney, priceLine, taxNote } from "../format";
 import { pesosToCents } from "../offers";
-import { decideSubscription, isStaleEvent, planOfSnapshot, snapshotFromSubscription, statusAfterInvoicePaid, statusAfterPaymentFailed, tenantPlanFor } from "../sync";
-import { stripeCustomerUrl, summarizeBilling } from "@/lib/platform/console";
+import { decideSubscription, graceExpired, planOfSnapshot, snapshotFromSubscription, tenantPlanFor } from "../sync";
+import { isPaying, stripeCustomerUrl, summarizeBilling } from "@/lib/platform/console";
 
 const END = 1_800_000_000; // 2027-01-15T08:00:00Z
 const sub = (over: Record<string, unknown> = {}) => ({
@@ -18,14 +18,22 @@ describe("snapshotFromSubscription", () => {
   it("flattens the subscription (ids from strings or expanded objects, lower-case currency, period end ISO)", () => {
     expect(snapshotFromSubscription(sub())).toEqual({
       subscriptionId: "sub_1", customerId: "cus_1", status: "active", priceId: "price_pro", productId: "prod_pro", amount: 29900, currency: "mxn",
-      currentPeriodEnd: new Date(END * 1000).toISOString(), cancelAtPeriodEnd: false,
+      currentPeriodEnd: new Date(END * 1000).toISOString(), cancelAtPeriodEnd: false, cancelAt: null, livemode: null,
     });
     const expanded = snapshotFromSubscription(sub({ customer: { id: "cus_2" }, items: { data: [{ current_period_end: END, price: { id: "price_x", product: { id: "prod_x" }, unit_amount: 100, currency: "mxn" } }] } }));
     expect(expanded).toMatchObject({ customerId: "cus_2", priceId: "price_x", productId: "prod_x" });
   });
-  it("cancelling at the period end or on a set date both mean it will not renew", () => {
-    expect(snapshotFromSubscription(sub({ cancel_at_period_end: true }))?.cancelAtPeriodEnd).toBe(true);
-    expect(snapshotFromSubscription(sub({ cancel_at: END }))?.cancelAtPeriodEnd).toBe(true);
+  it("cancelling at the period end or on a set date both mean it will not renew, and cancel_at keeps its OWN date", () => {
+    const atEnd = snapshotFromSubscription(sub({ cancel_at_period_end: true }))!;
+    expect(atEnd).toMatchObject({ cancelAtPeriodEnd: true, cancelAt: new Date(END * 1000).toISOString() }); // the period end
+    const onDate = snapshotFromSubscription(sub({ cancel_at: END + 5 * 86400 }))!;
+    expect(onDate).toMatchObject({ cancelAtPeriodEnd: true, cancelAt: new Date((END + 5 * 86400) * 1000).toISOString() }); // not the period end
+    expect(snapshotFromSubscription(sub())).toMatchObject({ cancelAtPeriodEnd: false, cancelAt: null });
+  });
+  it("livemode comes from the subscription object", () => {
+    expect(snapshotFromSubscription(sub({ livemode: true }))?.livemode).toBe(true);
+    expect(snapshotFromSubscription(sub({ livemode: false }))?.livemode).toBe(false);
+    expect(snapshotFromSubscription(sub())?.livemode).toBeNull();
   });
   it("the latest item period end wins; no items still works", () => {
     const two = sub({ items: { data: [{ current_period_end: END, price: { id: "a" } }, { current_period_end: END + 86400, price: { id: "b" } }] } });
@@ -59,60 +67,75 @@ describe("tenantPlanFor: every subscription status", () => {
   const table: [SubscriptionStatus, "pro" | "business" | null, string | null][] = [
     ["active", "pro", "pro"], ["trialing", "business", "business"], ["past_due", "pro", "pro"], // past_due keeps the plan
     ["canceled", "pro", "free"], ["unpaid", "business", "free"], ["incomplete_expired", "pro", "free"], // back to free
-    ["incomplete", "pro", null], ["paused", "pro", null], // unchanged
+    ["paused", "pro", "free"], // not paying: back to free
+    ["incomplete", "pro", null], // unchanged
     ["active", null, null], // a price we do not know never changes the plan
   ];
   for (const [status, plan, expected] of table) it(`${status} + ${plan ?? "unknown plan"} -> ${expected ?? "unchanged"}`, () => expect(tenantPlanFor(status, plan)).toBe(expected));
+  it("past_due keeps the plan only during the grace period", () => {
+    expect(tenantPlanFor("past_due", "pro", false)).toBe("pro");
+    expect(tenantPlanFor("past_due", "business", true)).toBe("free");
+  });
   it("every status has an answer", () => { for (const s of SUBSCRIPTION_STATUSES) expect(() => tenantPlanFor(s, "pro")).not.toThrow(); });
 });
 
-describe("stale events and invoice transitions", () => {
-  it("an event older than the stored state is stale; the same second or newer is not", () => {
-    const stored = new Date(1_800_000_000 * 1000).toISOString();
-    expect(isStaleEvent(stored, 1_799_999_999)).toBe(true);
-    expect(isStaleEvent(stored, 1_800_000_000)).toBe(false);
-    expect(isStaleEvent(stored, 1_800_000_100)).toBe(false);
-    expect(isStaleEvent(null, 1)).toBe(false);
-  });
-  it("payment failed: only a live subscription becomes past_due; paid: only past_due is active again", () => {
-    expect(statusAfterPaymentFailed("active")).toBe("past_due");
-    expect(statusAfterPaymentFailed("trialing")).toBe("past_due");
-    for (const s of ["past_due", "canceled", "unpaid", "incomplete", null] as const) expect(statusAfterPaymentFailed(s)).toBeNull();
-    expect(statusAfterInvoicePaid("past_due")).toBe("active");
-    for (const s of ["active", "canceled", "unpaid", "incomplete", null] as const) expect(statusAfterInvoicePaid(s)).toBeNull();
+describe("past_due grace period", () => {
+  const since = "2026-12-01T00:00:00.000Z";
+  it("counts whole days from the first time we saw past_due", () => {
+    expect(graceExpired(since, new Date("2026-12-14T23:59:59Z"), 14)).toBe(false);
+    expect(graceExpired(since, new Date("2026-12-15T00:00:00Z"), 14)).toBe(true);
+    expect(graceExpired(since, new Date("2026-12-01T00:00:00Z"), 0)).toBe(true);
+    expect(graceExpired(null, new Date("2030-01-01T00:00:00Z"), 14)).toBe(false);
+    expect(graceExpired("garbage", new Date("2030-01-01T00:00:00Z"), 14)).toBe(false);
   });
 });
 
 describe("decideSubscription", () => {
-  const snap = snapshotFromSubscription(sub())!;
+  const snap = snapshotFromSubscription(sub({ livemode: false }))!;
+  const NOW = new Date("2026-12-10T12:00:00Z");
   it("an active quoted subscription stores everything, sets the plan and accepts the quote", () => {
-    const d = decideSubscription(snap, "business", 1_800_000_000);
-    expect(d.patch).toMatchObject({ stripeSubscriptionId: "sub_1", status: "active", plan: "business", priceId: "price_pro", amount: 29900, currency: "mxn", cancelAtPeriodEnd: false, lastEventAt: new Date(1_800_000_000 * 1000).toISOString() });
+    const d = decideSubscription(snap, "business", NOW);
+    expect(d.patch).toMatchObject({ stripeSubscriptionId: "sub_1", status: "active", plan: "business", priceId: "price_pro", amount: 29900, currency: "mxn", cancelAtPeriodEnd: false, cancelAt: null, pastDueSince: null, livemode: false });
+    expect("syncedAt" in d.patch).toBe(false); // the compare-and-set timestamp is passed separately, from the START of the retrieval
     expect(d.tenantPlan).toBe("business");
     expect(d.acceptOfferPrice).toBe("price_pro");
   });
   it("Pro never accepts a quote; an unknown plan keeps the stored plan out of the patch", () => {
-    expect(decideSubscription(snap, "pro", 1).acceptOfferPrice).toBeNull();
-    const unknown = decideSubscription(snap, null, 1);
+    expect(decideSubscription(snap, "pro", NOW).acceptOfferPrice).toBeNull();
+    const unknown = decideSubscription(snap, null, NOW);
     expect("plan" in unknown.patch).toBe(false);
     expect(unknown.tenantPlan).toBeNull();
   });
   it("deleted forces canceled and the free plan even if the payload still says active", () => {
-    const d = decideSubscription({ ...snap, cancelAtPeriodEnd: true }, "pro", 1, true);
-    expect(d.patch).toMatchObject({ status: "canceled", cancelAtPeriodEnd: false });
+    const d = decideSubscription({ ...snap, cancelAtPeriodEnd: true, cancelAt: "2027-01-01T00:00:00.000Z" }, "pro", NOW, { deleted: true });
+    expect(d.patch).toMatchObject({ status: "canceled", cancelAtPeriodEnd: false, cancelAt: null });
     expect(d.tenantPlan).toBe("free");
     expect(d.acceptOfferPrice).toBeNull();
+  });
+  it("past_due: remembers when it first appeared, keeps that time, keeps the plan until the grace ends, then free; leaving past_due clears it", () => {
+    const pd = { ...snap, status: "past_due" as const };
+    const first = decideSubscription(pd, "pro", NOW);
+    expect(first.patch.pastDueSince).toBe(NOW.toISOString());
+    expect(first.tenantPlan).toBe("pro");
+    const later = decideSubscription(pd, "pro", new Date("2026-12-20T00:00:00Z"), { prevPastDueSince: "2026-12-01T00:00:00.000Z", graceDays: 14 });
+    expect(later.patch.pastDueSince).toBe("2026-12-01T00:00:00.000Z"); // not reset by a later event
+    expect(later.tenantPlan).toBe("free");
+    expect(decideSubscription(pd, "pro", new Date("2026-12-10T00:00:00Z"), { prevPastDueSince: "2026-12-01T00:00:00.000Z", graceDays: 14 }).tenantPlan).toBe("pro");
+    expect(decideSubscription(snap, "pro", NOW, { prevPastDueSince: "2026-12-01T00:00:00.000Z" }).patch.pastDueSince).toBeNull();
+    expect(decideSubscription({ ...snap, status: "paused" }, "pro", NOW).tenantPlan).toBe("free");
   });
 });
 
 describe("console billing summary", () => {
-  it("MRR adds only ACTIVE MXN subscriptions; past_due is counted apart; other currencies are not added", () => {
+  it("'Pagando' is active + trialing everywhere; MRR adds their MXN amounts; past_due is counted apart; other currencies are not added", () => {
     const s = summarizeBilling([
       { status: "active", amount: 29900, currency: "mxn" }, { status: "active", amount: 49900, currency: "mxn" },
       { status: "past_due", amount: 29900, currency: "mxn" }, { status: "trialing", amount: 29900, currency: "mxn" },
       { status: "canceled", amount: 29900, currency: "mxn" }, { status: "active", amount: 1000, currency: "usd" }, { status: null, amount: null, currency: null },
     ]);
-    expect(s).toEqual({ mrr: 79800, paying: 3, pastDue: 1, otherCurrency: 1 });
+    expect(s).toEqual({ mrr: 109700, paying: 4, pastDue: 1, otherCurrency: 1 });
+    for (const st of ["active", "trialing"] as const) expect(isPaying(st)).toBe(true);
+    for (const st of ["past_due", "canceled", "unpaid", "incomplete", "paused", null, undefined] as const) expect(isPaying(st)).toBe(false);
     expect(summarizeBilling([])).toEqual({ mrr: 0, paying: 0, pastDue: 0, otherCurrency: 0 });
   });
   it("the Stripe dashboard link follows the mode and only accepts customer ids", () => {

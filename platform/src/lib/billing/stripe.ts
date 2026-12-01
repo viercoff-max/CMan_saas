@@ -88,3 +88,40 @@ export function errorCode(e: unknown): string {
   const pick = (v: unknown) => (typeof v === "string" && /^[A-Za-z0-9_.-]{1,60}$/.test(v) ? v : "");
   return pick(x?.code) || pick(x?.type) || pick(x?.name) || "error";
 }
+
+// ---------------------------------------------------------------- configuration facts (names only, never values)
+/**
+ * PUBLIC_URL without a trailing slash, only when it is an https address (or plain http on localhost for development).
+ * Checkout and the Portal return URLs are built from it and NEVER from the request's Host header, which a client controls.
+ */
+export function publicBaseUrl(env: Env = process.env): string {
+  const u = clean(env.PUBLIC_URL).replace(/\/+$/, "");
+  return /^https:\/\/[^/\s]+$/.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(u) ? u : "";
+}
+
+export interface BillingConfig {
+  enabled: boolean; mode: "test" | "live" | null;
+  /** Variables billing needs to work end to end and that are still empty. */
+  missing: string[];
+  /** Negocio quotes need STRIPE_BUSINESS_PRODUCT_ID. */
+  quotesReady: boolean;
+}
+export function billingConfig(env: Env = process.env): BillingConfig {
+  const enabled = billingEnabled(env);
+  const missing: string[] = [];
+  if (enabled) {
+    if (!webhookSecret(env)) missing.push("STRIPE_WEBHOOK_SECRET");
+    if (!proPriceId(env)) missing.push("STRIPE_PRO_PRICE_ID");
+    if (!publicBaseUrl(env)) missing.push("PUBLIC_URL");
+  }
+  return { enabled, mode: stripeMode(env), missing, quotesReady: enabled && businessProductId(env) !== "" };
+}
+
+/** Test keys on a production site: the payment screens stay hidden from real owners unless STRIPE_TEST_OPEN=1. */
+export const testOpen = (env: Env = process.env): boolean => clean(env.STRIPE_TEST_OPEN) === "1";
+/** Grace days a past_due subscription keeps its plan (counted from when we first saw it). Default 14. */
+export function pastDueGraceDays(env: Env = process.env): number {
+  const raw = clean(env.BILLING_PAST_DUE_GRACE_DAYS);
+  const n = Number(raw);
+  return raw !== "" && Number.isInteger(n) && n >= 0 && n <= 90 ? n : 14; // empty / invalid = the default, never 0
+}
