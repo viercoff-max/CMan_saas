@@ -304,6 +304,8 @@ export function defineDataStoreContract(t: ContractTarget): void {
       it("creates, lists newest first, changes status, counts new ones, deletes and purges by date", async () => {
         const first = await data.salesLeads.create(lead());
         expect(first).toMatchObject({ name: "Ana Pérez", email: "ana@example.test", status: "new", companySize: "mid", plan: "pro", locale: "es" });
+        // created_at has millisecond precision: two inserts in the same ms tie (then ordered by random id), so let the clock move.
+        const t0 = Date.now(); while (Date.now() <= t0 + 1) await new Promise((r) => setTimeout(r, 1));
         const second = await data.salesLeads.create(lead({ name: "Beto", email: "beto@example.test", companySize: "", plan: "" }));
         const ids = (await data.salesLeads.list()).map((l) => l.id);
         expect(ids.indexOf(second.id)).toBeLessThan(ids.indexOf(first.id));
