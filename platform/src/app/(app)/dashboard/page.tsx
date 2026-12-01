@@ -16,10 +16,8 @@ import { loadMetrics } from "@/lib/metrics/load";
 import { metricsDict } from "./metrics-dict";
 import { MetricCards, type AiSummary } from "./Metrics";
 import { Customize } from "./Customize";
+import { loadOwnCost } from "./cost";
 
-// Approximate Claude Haiku price used for the dashboard estimate (USD per million tokens). Display only.
-const PRICE_IN_PER_M = 0.10;
-const PRICE_OUT_PER_M = 0.50;
 
 const CHANNELS = ["telegram", "whatsapp", "instagram", "messenger", "email"] as const;
 
@@ -61,17 +59,16 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const sp = await searchParams;
   const period = isPeriod(sp.period) ? sp.period : "7d";
   const isAdmin = hasRole(s.role, "admin");
-  const [{ counts }, usage, admin, metrics, saved, tokens] = await Promise.all([
+  const [{ counts }, usage, admin, metrics, saved, costUsd] = await Promise.all([
     loadInboxCounts(s.tenantId), // same loader as the inbox banner and the sidebar badge (P2-1)
     loadAiUsage(s.tenantId),
     isAdmin ? adminState(s.tenantId) : Promise.resolve(NO_ADMIN),
     loadMetrics(s.tenantId, period),
     getData().dashboardPrefs.get(s.tenantId, s.userId),
-    isAdmin ? getData().usage.get(s.tenantId) : Promise.resolve(null),
+    isAdmin ? loadOwnCost(s.tenantId) : Promise.resolve(0),
   ]);
   const cards = resolveCards(saved, isAdmin);
   const available = METRIC_KEYS.filter((k) => isAdmin || !ADMIN_ONLY_CARDS.has(k));
-  const costUsd = tokens ? (tokens.inputTokens * PRICE_IN_PER_M + tokens.outputTokens * PRICE_OUT_PER_M) / 1_000_000 : 0;
   const aiSummary: AiSummary | null = isAdmin ? {
     used: usage.ai.used, cap: usage.ai.cap, percent: usage.ai.percent, noCap: usage.ai.noCap, costUsd,
     perConversationUsd: metrics.conversations ? costUsd / Math.max(1, metrics.conversations) : null,

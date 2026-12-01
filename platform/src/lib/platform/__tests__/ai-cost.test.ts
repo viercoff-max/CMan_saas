@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_MODEL_PRICES } from "@/lib/data/rules";
 import type { AiUsageMonth } from "@/lib/data/types";
-import { buildPriceBook, costOf, fallbackPrice, forecast, formatUsd, priceMonth, projectMonth } from "../ai-cost";
+import { buildPriceBook, costOf, estimateClose, fallbackPrice, forecast, formatUsd, priceMonth, projectMonth } from "../ai-cost";
 
 const book = (env: Record<string, string | undefined> = {}) => buildPriceBook([...DEFAULT_MODEL_PRICES], env);
 const HAIKU = { inputPerMtok: 0.1, cacheWritePerMtok: 0.125, cacheReadPerMtok: 0.01, outputPerMtok: 0.5 };
@@ -149,5 +149,47 @@ describe("formatUsd", () => {
     expect(formatUsd(0, "en-US")).toBe("$0.00");
     expect(formatUsd(0.0042, "en-US")).toBe("$0.0042");
     expect(formatUsd(Number.NaN, "en-US")).toBe("$0.00");
+  });
+});
+
+describe("estimateClose: early-month blend with the last completed month", () => {
+  it("day 1, hour 4: $0.05 spent is NOT projected to a wild close (weight 4h/72h on the straight line)", () => {
+    const now = new Date("2026-12-01T04:00:00Z");
+    const straight = projectMonth(0.05, now); // 0.05 / (4/24) * 31 = 9.30
+    expect(straight).toBeGreaterThan(9);
+    const close = estimateClose(0.05, 0.88, now);
+    const w = (4 / 24) / 3;
+    expect(close).toBeCloseTo(w * straight + (1 - w) * 0.88, 10);
+    expect(close).toBeLessThan(1.5);
+  });
+  it("day 2 (1.5 days in): half and half", () => {
+    const now = new Date("2026-12-02T12:00:00Z");
+    expect(estimateClose(3, 1, now)).toBeCloseTo(0.5 * projectMonth(3, now) + 0.5 * 1, 10);
+  });
+  it("from day 4 on it is the plain straight line; day 5 too", () => {
+    for (const d of ["2026-12-04T00:00:00Z", "2026-12-05T06:00:00Z"]) {
+      const now = new Date(d);
+      expect(estimateClose(2, 100, now)).toBeCloseTo(projectMonth(2, now), 10);
+    }
+  });
+  it("zero spend so far with history shows last month's cost, not $0", () => {
+    expect(estimateClose(0, 0.88, new Date("2026-12-01T04:00:00Z"))).toBeCloseTo(0.88 * (1 - 4 / 72), 10);
+    const f = forecast([{ period: "2026-09-01", cost: 0.4 }, { period: "2026-10-01", cost: 0.55 }, { period: "2026-11-01", cost: 0.88 }, { period: "2026-12-01", cost: 0 }], new Date("2026-12-01T04:00:00Z"));
+    expect(f.close).toBeGreaterThan(0.8);
+    expect(f.months.every((m) => m.low > 0 && m.high > 0)).toBe(true);
+  });
+  it("no completed month: plain straight line and the low-data notice", () => {
+    const now = new Date("2026-12-01T04:00:00Z");
+    expect(estimateClose(0.05, null, now)).toBeCloseTo(projectMonth(0.05, now), 10);
+    const f = forecast([{ period: "2026-12-01", cost: 0.05 }], now);
+    expect(f.close).toBeCloseTo(projectMonth(0.05, now), 10);
+    expect(f.lowData).toBe(true);
+    // a completed month with no cost is not history either
+    expect(forecast([{ period: "2026-11-01", cost: 0 }, { period: "2026-12-01", cost: 0.05 }], now).close).toBeCloseTo(projectMonth(0.05, now), 10);
+  });
+  it("the forecast and the top figure share the same close", () => {
+    const now = new Date("2026-12-01T04:00:00Z");
+    const f = forecast([{ period: "2026-10-01", cost: 0.55 }, { period: "2026-11-01", cost: 0.88 }, { period: "2026-12-01", cost: 0.05 }], now);
+    expect(f.close).toBeCloseTo(estimateClose(0.05, 0.88, now), 10);
   });
 });

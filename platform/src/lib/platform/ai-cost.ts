@@ -4,11 +4,14 @@
 // price is the 5-minute one (the engine uses cache_control "ephemeral" without a 1 h TTL, see engine/llm.ts).
 import { DEFAULT_ANTHROPIC_MODEL } from "../engine/llm";
 import { normalizeModel } from "../data/rules";
-import type { AiUsageMonth, ModelPrice } from "../data/types";
+import type { AiUsageMonth, ModelPrice, ModelUsageRow, UsageRow } from "../data/types";
 
 const DAY_MS = 86_400_000;
-/** The day the seeded list prices were read from https://platform.claude.com/docs/en/about-claude/pricing. */
-export const PRICES_READ_ON = "2026-11-30";
+/** Newest `updatedAt` of the price table (ISO), or null. */
+export function newestPriceDate(prices: ModelPrice[]): string | null {
+  const ts = prices.map((p) => Date.parse(p.updatedAt ?? "")).filter((n) => !Number.isNaN(n));
+  return ts.length ? new Date(Math.max(...ts)).toISOString() : null;
+}
 /** Forecast growth is limited to this range per month so one odd month cannot invent a trend. */
 export const GROWTH_MIN = -0.5;
 export const GROWTH_MAX = 1;
@@ -112,11 +115,22 @@ export function priceMonth(m: AiUsageMonth, book: PriceBook): MonthCost {
   };
 }
 
+/**
+ * One business's month cost from its own usage rows (tenant-scoped reads: usage.get + usage.byModel) and the price
+ * table: the SAME formula the platform console uses for that business. prices null (table unreadable) = every token
+ * at the default price, exactly like the console's fallback.
+ */
+export function tenantMonthCost(u: Pick<UsageRow, "period" | "requests" | "inputTokens" | "outputTokens">, models: ModelUsageRow[], prices: ModelPrice[] | null, env: Record<string, string | undefined> = process.env): MonthCost {
+  const total = { requests: u.requests, inputTokens: u.inputTokens, outputTokens: u.outputTokens };
+  if (!prices) return priceMonth({ period: u.period, total, models: [] }, buildPriceBook([], env));
+  return priceMonth({ period: u.period, total, models }, buildPriceBook(prices, env));
+}
+
 // ---------------------------------------------------------------- forecast
 
 export interface ForecastMonth { period: string; low: number; high: number }
 export interface Forecast {
-  /** Estimated cost of the current month when it ends (days elapsed pace). */
+  /** Estimated cost of the current month when it ends (estimateClose: blended with last month in the first days). */
   close: number;
   months: ForecastMonth[];
   /** Fewer than MIN_MONTHS_FOR_TREND completed months with data: the next months are flat at `close`. */
@@ -132,6 +146,23 @@ const nextPeriod = (period: string, k: number): string => {
 };
 const clamp = (g: number) => Math.min(GROWTH_MAX, Math.max(GROWTH_MIN, g));
 
+/** Days at the start of the month during which the straight-line projection is blended with last month's cost. */
+export const BLEND_DAYS = 3;
+
+/**
+ * Estimated cost of the current month when it ends. A straight line from a few hours of data is wild (4 hours in:
+ * 100x the real pace), so during the first BLEND_DAYS days (UTC) it is blended linearly with the last completed
+ * month's cost: weight = elapsed / BLEND_DAYS on the straight line. After that, or with no completed month with
+ * cost, it is the plain straight line. `lastCompleted` = cost of the previous month, null when there is none.
+ */
+export function estimateClose(cost: number, lastCompleted: number | null, now: Date): number {
+  const straight = projectMonth(cost, now);
+  if (lastCompleted === null) return straight;
+  const elapsedDays = (now.getTime() - Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)) / DAY_MS;
+  const w = Math.min(1, Math.max(0, elapsedDays / BLEND_DAYS));
+  return w * straight + (1 - w) * lastCompleted;
+}
+
 /**
  * `months` = costs oldest first, the LAST one is the current (incomplete) month. The next 3 months start from the
  * estimated close of the current month and grow by the lowest / highest month-to-month growth of the last
@@ -140,11 +171,11 @@ const clamp = (g: number) => Math.min(GROWTH_MAX, Math.max(GROWTH_MIN, g));
  */
 export function forecast(months: { period: string; cost: number }[], now: Date): Forecast {
   const current = months[months.length - 1];
-  const close = current ? projectMonth(current.cost, now) : 0;
   const period = current?.period ?? `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-01`;
   const completed = months.slice(0, -1);
   const first = completed.findIndex((m) => m.cost > 0);
   const basis = first < 0 ? [] : completed.slice(first);
+  const close = current ? estimateClose(current.cost, basis.length ? basis[basis.length - 1].cost : null, now) : 0;
   const flat = (): Forecast => ({
     close, lowData: true, basisMonths: basis.length,
     months: Array.from({ length: FORECAST_MONTHS }, (_, i) => ({ period: nextPeriod(period, i + 1), low: close, high: close })),
