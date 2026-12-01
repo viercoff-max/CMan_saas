@@ -144,3 +144,35 @@ Menú → «Notificaciones» (todas las personas del equipo):
 3. **Aviso por correo de cada solicitud de ventas** nueva (/contacto); hoy solo se ven en /platform/sales.
 4. **Datos legales y revisión:** completar razón social, domicilio y correo de privacidad en `src/lib/platform/brand.ts`
    y pasar privacidad y términos por un abogado.
+
+## Fase A (rama `feat/console-ai-costs`, sin publicar): IA y costos en la consola
+Plan completo: `docs/PLAN-2026-11-30-fase-a-costos-ia.md`. **No cambia nada para los clientes** (topes y respuestas
+igual que hoy; los topes siguen leyendo `ai_usage`).
+
+**Qué hay**
+- **Registro por modelo:** cada llamada de pago suma, además del total mensual, un contador por modelo y mes
+  (`ai_usage_models`: llamadas, entrada sin caché, caché escrita, caché leída y salida). Solo cifras: ningún texto de
+  mensajes ni datos de clientes. Si falla el registro por modelo, el total y la respuesta no se afectan.
+- **Consola, Resumen, sección «IA y costos»:** este mes por modelo (con costo), últimos 6 meses, cierre estimado del mes
+  y rango de los próximos 3 meses (con aviso de «pocos datos» si hay menos de 3 meses completos).
+- **Consola, ficha de negocio:** su uso de IA del mes por modelo y su costo (solo de ese negocio).
+- **Consola, Configuración:** tabla de **precios por modelo** editable (USD por millón de tokens; auditoría
+  `platform.price.updated`). Semilla con la página oficial de Anthropic leída el 2026-11-30: Haiku 5.5, Sonnet 5.5,
+  Opus 5.5 y Fable 5.2. **Revísalos si Anthropic cambia sus precios.** `AI_PRICE_*_PER_MTOK` quedó solo como respaldo.
+- **Negocios:** filtro por plan (`?plan=free|pro|business`) combinable con estado y búsqueda, con conteo por plan.
+- **Ventas:** columna «Plan de interés» y filtro por plan (`?plan=`) combinable con el estado.
+
+**Orden de publicación:** aplicar en Supabase la migración `supabase/migrations/20261130120000_ai_usage_models.sql`
+**ANTES** de desplegar el código (el código llama a `usage_add_model`; sin la migración el registro por modelo falla en
+silencio y la consola muestra «No se pudieron leer los datos de IA por modelo»). Después, correr
+`supabase/tests/ai_usage_models.sql` en un proyecto o rama de prueba (no lo corre `npm test`).
+
+**Cómo leer los números:** son precios de lista, sin impuestos ni descuentos. Haiku 5.5 cobra más en consultas de más de
+100 000 tokens; las nuestras son mucho menores, por eso se usa la tarifa normal. El uso de antes de esta fase (sin
+modelo) se cotiza con el modelo predeterminado y se marca «estimado».
+
+**Pendiente (no incluido en la fase A)**
+- **Fase B:** topes en **unidades de IA ponderadas por modelo**, configurables por plan (tope, modelos permitidos, modelo
+  predeterminado), con excepciones por negocio y costo máximo por plan.
+- **Fase C:** que cada negocio elija su modelo según su plan.
+- No verificado: la migración en Supabase real, las pantallas en un navegador con datos reales y `*-live.test.ts`.
