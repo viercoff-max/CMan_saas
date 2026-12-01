@@ -120,10 +120,10 @@ export const platform: PlatformRepo = {
     });
   },
   async modelPrices() {
-    return (db().prepare("SELECT model, label, input_per_mtok, cache_write_per_mtok, cache_read_per_mtok, output_per_mtok FROM ai_model_prices ORDER BY model").all() as Row[])
+    return (db().prepare("SELECT model, label, input_per_mtok, cache_write_per_mtok, cache_read_per_mtok, output_per_mtok, updated_at FROM ai_model_prices ORDER BY model").all() as Row[])
       .map((r): ModelPrice => ({
         model: String(r.model), label: String(r.label ?? ""), inputPerMtok: Number(r.input_per_mtok), cacheWritePerMtok: Number(r.cache_write_per_mtok),
-        cacheReadPerMtok: Number(r.cache_read_per_mtok), outputPerMtok: Number(r.output_per_mtok),
+        cacheReadPerMtok: Number(r.cache_read_per_mtok), outputPerMtok: Number(r.output_per_mtok), updatedAt: sqliteIso(r.updated_at),
       }));
   },
   async setModelPrice(p, updatedBy) {

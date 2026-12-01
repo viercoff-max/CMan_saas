@@ -186,7 +186,8 @@ export interface AiUsageMonth {
   models: ModelUsageRow[];
 }
 /** USD per million tokens. Cache write = the 5-minute price. */
-export interface ModelPrice { model: string; label: string; inputPerMtok: number; cacheWritePerMtok: number; cacheReadPerMtok: number; outputPerMtok: number }
+/** `updatedAt` is filled when reading (ISO); ignored when writing. */
+export interface ModelPrice { updatedAt?: string; model: string; label: string; inputPerMtok: number; cacheWritePerMtok: number; cacheReadPerMtok: number; outputPerMtok: number }
 export const LEGAL_HOLD_LIFT_REASONS = ["resolved", "no_risk", "authority_release", "error"] as const;
 export const PLATFORM_AUDIT_PREFIXES = /^[a-z_]+\.$/;
 
@@ -519,7 +520,7 @@ export interface SalesLeadsRepo {
   /** Validates like the CHECK constraints of public.sales_leads; throws DataValidationError. */
   create(input: SalesLeadInput): Promise<SalesLead>;
   /** Newest first, max 200. */
-  list(q?: { status?: LeadStatus; limit?: number }): Promise<SalesLead[]>;
+  list(q?: { status?: LeadStatus; plan?: LeadPlan; limit?: number }): Promise<SalesLead[]>;
   setStatus(id: string, status: LeadStatus): Promise<boolean>;
   delete(id: string): Promise<boolean>;
   countNew(): Promise<number>;

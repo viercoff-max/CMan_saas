@@ -26,6 +26,7 @@ export function salesLeadsRepo(db: Db): SalesLeadsRepo {
       const limit = Math.min(Math.max(1, Math.floor(q.limit ?? 200)), 200);
       let query = db.from("sales_leads").select("*");
       if (q.status) query = query.eq("status", q.status);
+      if (q.plan !== undefined) query = query.eq("plan", q.plan); // "" = no plan of interest; filtered before the cap
       return (await rows(query.order("created_at", { ascending: false }).limit(limit), "salesLeads.list")).map(map);
     },
     async setStatus(id, status) {

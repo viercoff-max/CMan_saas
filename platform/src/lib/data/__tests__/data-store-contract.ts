@@ -288,6 +288,19 @@ export function defineDataStoreContract(t: ContractTarget): void {
         name: " Ana Pérez ", company: "Ferretería Norte", email: "ANA@Example.test", phone: "+52 55 1234 5678",
         companySize: "mid" as const, plan: "pro" as const, message: "Queremos atender WhatsApp y correo.", locale: "es" as const, ...over,
       });
+      it("lists filtered by plan (and by status) in the query itself, before the row cap; '' = no plan", async () => {
+        const biz = await data.salesLeads.create(lead({ email: `biz-${randomUUID()}@example.test`, plan: "business" }));
+        const none = await data.salesLeads.create(lead({ email: `none-${randomUUID()}@example.test`, plan: "" }));
+        for (let i = 0; i < 3; i++) await data.salesLeads.create(lead({ email: `pro-${i}-${randomUUID()}@example.test`, plan: "pro" })); // newer, other plan
+        const onlyBiz = await data.salesLeads.list({ plan: "business", limit: 1 }); // a post-cap filter would lose it
+        expect(onlyBiz.map((l) => l.id)).toEqual([biz.id]);
+        expect((await data.salesLeads.list({ plan: "" })).every((l) => l.plan === "")).toBe(true);
+        expect((await data.salesLeads.list({ plan: "" })).some((l) => l.id === none.id)).toBe(true);
+        expect(await data.salesLeads.setStatus(biz.id, "closed")).toBe(true);
+        expect((await data.salesLeads.list({ plan: "business", status: "new" })).some((l) => l.id === biz.id)).toBe(false);
+        expect((await data.salesLeads.list({ plan: "business", status: "closed" })).some((l) => l.id === biz.id)).toBe(true);
+      });
+
       it("creates, lists newest first, changes status, counts new ones, deletes and purges by date", async () => {
         const first = await data.salesLeads.create(lead());
         expect(first).toMatchObject({ name: "Ana Pérez", email: "ana@example.test", status: "new", companySize: "mid", plan: "pro", locale: "es" });
@@ -994,14 +1007,16 @@ export function defineDataStoreContract(t: ContractTarget): void {
       it("model price list: seeded with the official prices, editable, validated like the CHECK constraints", async () => {
         const seeded = await data.platform.modelPrices();
         expect(seeded.map((p) => p.model)).toEqual(expect.arrayContaining(["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"]));
-        expect(seeded.find((p) => p.model === "claude-haiku-5-5")).toEqual({ model: "claude-haiku-5-5", label: "Claude Haiku 5.5", inputPerMtok: 0.1, cacheWritePerMtok: 0.125, cacheReadPerMtok: 0.01, outputPerMtok: 0.5 });
+        expect(seeded.find((p) => p.model === "claude-haiku-5-5")).toMatchObject({ model: "claude-haiku-5-5", label: "Claude Haiku 5.5", inputPerMtok: 0.1, cacheWritePerMtok: 0.125, cacheReadPerMtok: 0.01, outputPerMtok: 0.5 });
         const id = `test-model-${Math.floor(Math.random() * 1e6)}`;
         const price = { model: id, label: "Test", inputPerMtok: 1.5, cacheWritePerMtok: 1.875, cacheReadPerMtok: 0.15, outputPerMtok: 7.5 };
         const actor = randomUUID();
         await data.platform.setModelPrice(price, actor);
-        expect((await data.platform.modelPrices()).find((p) => p.model === id)).toEqual(price);
+        const stored = (await data.platform.modelPrices()).find((p) => p.model === id);
+        expect(stored).toMatchObject(price);
+        expect(Number.isNaN(Date.parse(stored?.updatedAt ?? ""))).toBe(false);
         await data.platform.setModelPrice({ ...price, outputPerMtok: 9 }, actor); // upsert
-        expect((await data.platform.modelPrices()).filter((p) => p.model === id)).toEqual([{ ...price, outputPerMtok: 9 }]);
+        expect((await data.platform.modelPrices()).filter((p) => p.model === id)).toEqual([expect.objectContaining({ ...price, outputPerMtok: 9 })]);
         for (const bad of [{ model: "Bad Model" }, { model: "" }, { inputPerMtok: -1 }, { outputPerMtok: 1001 }, { cacheReadPerMtok: 0.00001 }, { cacheWritePerMtok: Number.NaN }, { label: "x".repeat(81) }])
           await expect(data.platform.setModelPrice({ ...price, ...bad } as never, actor)).rejects.toBeInstanceOf(DataValidationError);
       });

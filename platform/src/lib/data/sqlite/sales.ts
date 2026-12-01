@@ -21,9 +21,10 @@ export const salesLeads: SalesLeadsRepo = {
   },
   async list(q = {}) {
     const limit = Math.min(Math.max(1, Math.floor(q.limit ?? 200)), 200);
-    const rows = (q.status
-      ? db().prepare("SELECT * FROM sales_leads WHERE status = ? ORDER BY created_at DESC, id DESC LIMIT ?").all(q.status, limit)
-      : db().prepare("SELECT * FROM sales_leads ORDER BY created_at DESC, id DESC LIMIT ?").all(limit)) as Row[];
+    // Filters run in SQL, BEFORE the row cap. plan "" = no plan of interest.
+    const rows = db().prepare(
+      "SELECT * FROM sales_leads WHERE (? IS NULL OR status = ?) AND (? IS NULL OR plan = ?) ORDER BY created_at DESC, id DESC LIMIT ?",
+    ).all(q.status ?? null, q.status ?? null, q.plan ?? null, q.plan ?? null, limit) as Row[];
     return rows.map(map);
   },
   async setStatus(id, status) {

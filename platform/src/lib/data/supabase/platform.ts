@@ -109,10 +109,10 @@ export function platformRepo(db: Db): PlatformRepo {
       });
     },
     async modelPrices() {
-      const rs = await rows(db.from("ai_model_prices").select("model, label, input_per_mtok, cache_write_per_mtok, cache_read_per_mtok, output_per_mtok").order("model"), "platform.modelPrices");
+      const rs = await rows(db.from("ai_model_prices").select("model, label, input_per_mtok, cache_write_per_mtok, cache_read_per_mtok, output_per_mtok, updated_at").order("model"), "platform.modelPrices");
       return rs.map((r): ModelPrice => ({
         model: String(r.model), label: String(r.label ?? ""), inputPerMtok: num(r.input_per_mtok), cacheWritePerMtok: num(r.cache_write_per_mtok),
-        cacheReadPerMtok: num(r.cache_read_per_mtok), outputPerMtok: num(r.output_per_mtok),
+        cacheReadPerMtok: num(r.cache_read_per_mtok), outputPerMtok: num(r.output_per_mtok), updatedAt: isoOr(r.updated_at),
       }));
     },
     async setModelPrice(p, updatedBy) {
