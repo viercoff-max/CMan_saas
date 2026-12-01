@@ -2,7 +2,7 @@
 // - Before an LLM call: readBudget() -> usage.remaining(tenantId); the engine then reserves the call's upper-bound
 //   estimate against it and against the platform daily cap (spend.ts). Errors fail CLOSED (the engine then answers
 //   with the free deterministic fallback, so the customer still gets a reply).
-// - After an LLM call: recordUsage() -> usage.record(tenantId, {requests: 1, inputTokens, outputTokens}). Best effort:
+// - After an LLM call: recordUsage() -> usage.record(tenantId, {requests: 1, inputTokens, outputTokens, model, cache split}). Best effort:
 //   a metering failure is logged (error class only) and never breaks the reply.
 // - Cap reached: noteCapReached() writes ONE audit event per tenant per UTC day ("ai.cap_reached", detail "day=YYYY-MM-DD").
 // Simulator conversations are metered too: they call the same paid model.
@@ -18,7 +18,7 @@ const AUDIT_ACTOR = "engine";
 /** The storage the engine needs; defaults to getData().usage / audit. Injectable for tests. */
 export interface UsageMeter {
   remaining(tenantId: string, now: Date): Promise<number>;
-  record(tenantId: string, v: { requests: number; inputTokens: number; outputTokens: number }, at: Date): Promise<void>;
+  record(tenantId: string, v: { requests: number; inputTokens: number; outputTokens: number; model?: string; cacheReadTokens?: number; cacheWriteTokens?: number }, at: Date): Promise<void>;
   /** True when an "ai.cap_reached" audit row already exists for this tenant and detail. */
   auditExists(tenantId: string, detail: string): Promise<boolean>;
   audit(tenantId: string, detail: string): Promise<void>;
@@ -62,7 +62,12 @@ export function notePlatformCapReached(now: Date): void {
 export async function recordUsage(meter: UsageMeter, tenantId: string, r: LLMResult, at: Date): Promise<void> {
   if (r.model === OFFLINE_MODEL) return;
   try {
-    await meter.record(tenantId, { requests: 1, inputTokens: totalInputTokens(r.usage), outputTokens: r.usage.outputTokens || 0 }, at);
+    // Total first (the caps read it), then the per-model split (cache columns): both done by usage.record, which writes
+    // them in that order. A failure of the per-model part is logged by error name only, never breaks the reply.
+    await meter.record(tenantId, {
+      requests: 1, inputTokens: totalInputTokens(r.usage), outputTokens: r.usage.outputTokens || 0,
+      model: r.model, cacheReadTokens: r.usage.cacheReadTokens || 0, cacheWriteTokens: r.usage.cacheWriteTokens || 0,
+    }, at);
   } catch (e) {
     console.error("[engine] usage.record failed:", errName(e));
   }

@@ -284,8 +284,8 @@ describe("engine -> Anthropic SDK: no customer PII in the request params", () =>
     }
     // Both calls metered on this tenant: input = uncached + cache read + cache write.
     expect(meter.records).toEqual([
-      { tenantId: t, requests: 1, inputTokens: 900, outputTokens: 60 },
-      { tenantId: t, requests: 1, inputTokens: 900, outputTokens: 60 },
+      { tenantId: t, requests: 1, inputTokens: 900, outputTokens: 60, model: "claude-haiku-5-5", cacheReadTokens: 0, cacheWriteTokens: 0 },
+      { tenantId: t, requests: 1, inputTokens: 900, outputTokens: 60, model: "claude-haiku-5-5", cacheReadTokens: 0, cacheWriteTokens: 0 },
     ]);
   });
 
@@ -303,7 +303,7 @@ describe("engine -> Anthropic SDK: no customer PII in the request params", () =>
     const meter = fakeMeter();
     const r = await handleInbound(ev(t, "¿Cuánto dura la garantía?"), deps(meter, { llm: anthropicLLM(KEY, undefined, { client }) }));
     expect(r).toMatchObject({ escalated: true, reason: "no_answer" });
-    expect(meter.records).toEqual([{ tenantId: t, requests: 1, inputTokens: 10, outputTokens: 1 }]);
+    expect(meter.records).toEqual([{ tenantId: t, requests: 1, inputTokens: 10, outputTokens: 1, model: "claude-haiku-5-5", cacheReadTokens: 0, cacheWriteTokens: 0 }]);
   });
 });
 
@@ -315,8 +315,8 @@ describe("metering", () => {
     await handleInbound(ev(A, "¿Cuánto dura la garantía?"), deps(meter, { llm }));
     await handleInbound(ev(A, "¿la garantía cubre defectos?"), deps(meter, { llm }));
     expect(meter.records).toEqual([
-      { tenantId: A, requests: 1, inputTokens: 810, outputTokens: 50 },
-      { tenantId: A, requests: 1, inputTokens: 810, outputTokens: 50 },
+      { tenantId: A, requests: 1, inputTokens: 810, outputTokens: 50, model: "claude-haiku-5-5", cacheReadTokens: 700, cacheWriteTokens: 10 },
+      { tenantId: A, requests: 1, inputTokens: 810, outputTokens: 50, model: "claude-haiku-5-5", cacheReadTokens: 700, cacheWriteTokens: 10 },
     ]);
     expect(meter.records.some((r) => r.tenantId === B)).toBe(false);
   });
@@ -345,6 +345,23 @@ describe("metering", () => {
     await recordUsage(dataUsageMeter, A, { text: "x", model: "offline", usage: { inputTokens: 0, outputTokens: 0 } }, MONDAY_OPEN);
     expect(await getData().usage.get(A, "2026-10-01")).toMatchObject({ requests: 1, inputTokens: 110, outputTokens: 5 });
     expect(await getData().usage.get(B, "2026-10-01")).toMatchObject({ requests: 0, inputTokens: 0, outputTokens: 0 });
+    // Phase A: per model with the real cache split; offline calls leave no model row; B sees nothing of A.
+    expect(await getData().usage.byModel(A, "2026-10-01")).toEqual([{ model: "claude-haiku-5-5", requests: 1, inputTokens: 10, cacheWriteTokens: 0, cacheReadTokens: 100, outputTokens: 5 }]);
+    expect(await getData().usage.byModel(B, "2026-10-01")).toEqual([]);
+  });
+
+  it("per-model metering is best effort: if it fails the total stays and only the error name is logged", async () => {
+    const A = `t-${randomUUID()}`;
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const meter = { ...dataUsageMeter, record: async (t: string, v: Parameters<typeof dataUsageMeter.record>[1], at: Date) => {
+      await getData().usage.record(t, { ...v, model: undefined }, at); // the total
+      throw new TypeError("model write failed: secret detail");
+    } };
+    await expect(recordUsage(meter, A, { text: "x", model: "claude-haiku-5-5", usage: { inputTokens: 10, outputTokens: 5 } }, MONDAY_OPEN)).resolves.toBeUndefined();
+    expect(await getData().usage.get(A, "2026-10-01")).toMatchObject({ requests: 1, inputTokens: 10, outputTokens: 5 });
+    expect(JSON.stringify(err.mock.calls)).toMatch(/TypeError/);
+    expect(JSON.stringify(err.mock.calls)).not.toMatch(/secret detail/);
+    err.mockRestore();
   });
 });
 
