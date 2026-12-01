@@ -45,6 +45,7 @@ export function describeEvent(action: string, detail: string, t: T): string {
       break;
     }
     case "platform.legal_hold.lifted": d = t(`lr.${b}`); break;
+    case "platform.price.updated": d = a; break; // the model code (a validated id), never free text
   }
   return has(`ev.${action}`) ? t(`ev.${action}`, { d }) : t("ev.other", { a: action });
 }

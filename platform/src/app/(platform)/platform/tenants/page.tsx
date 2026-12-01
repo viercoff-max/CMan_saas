@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Badge, Card, inputCls } from "@/components/ui";
 import { getLocale, makeT } from "@/lib/i18n";
 import { aiLevel, compactNumber } from "@/lib/platform/admin";
-import { loadTenants, TENANT_FILTERS, type TenantFilter, type TenantRow } from "@/lib/platform/console";
+import { loadTenants, PLAN_FILTERS, TENANT_FILTERS, type PlanFilter, type TenantFilter, type TenantRow } from "@/lib/platform/console";
 import { consoleDict } from "@/lib/platform/console-dict";
 import { platformDict } from "@/lib/platform/dict";
 import { ago, intlLocale, shortDate, type T } from "@/lib/platform/format";
@@ -14,10 +14,11 @@ export const dynamic = "force-dynamic";
 const STATUS_TONE = { active: "good", suspended: "bad", deleted: "neutral" } as const;
 const BAR = { ok: "bg-brand", high: "bg-amber-500", full: "bg-red-600" } as const;
 
-function href(q: string, filter: TenantFilter, page = 1) {
+function href(q: string, filter: TenantFilter, plan: PlanFilter, page = 1) {
   const p = new URLSearchParams();
   if (q) p.set("q", q);
   if (filter !== "all") p.set("filter", filter);
+  if (plan !== "all") p.set("plan", plan);
   if (page > 1) p.set("page", String(page));
   const s = p.toString();
   return s ? `/platform/tenants?${s}` : "/platform/tenants";
@@ -58,18 +59,28 @@ export default async function PlatformTenantsPage({ searchParams }: { searchPara
         <div className="flex flex-wrap items-end gap-3 border-b border-line p-4">
           <form method="get" action="/platform/tenants" role="search" className="flex min-w-0 flex-1 basis-72 flex-wrap items-end gap-2">
             {v.filter !== "all" && <input type="hidden" name="filter" value={v.filter} />}
+            {v.plan !== "all" && <input type="hidden" name="plan" value={v.plan} />}
             <label className="min-w-0 flex-1 basis-56">
               <span className="mb-1 block text-sm font-medium text-ink">{t("tn.search")}</span>
               <input type="search" name="q" defaultValue={v.q} maxLength={100} placeholder={t("tn.searchPlaceholder")} className={inputCls} />
             </label>
             <button type="submit" className="min-h-11 rounded-xl bg-brand px-4 py-2 text-sm font-medium text-on-brand hover:bg-brand-dark">{t("tn.searchBtn")}</button>
-            {v.q && <Link href={href("", v.filter)} className="inline-flex min-h-11 items-center px-2 text-sm text-muted underline underline-offset-2 hover:text-ink">{t("tn.clear")}</Link>}
+            {v.q && <Link href={href("", v.filter, v.plan)} className="inline-flex min-h-11 items-center px-2 text-sm text-muted underline underline-offset-2 hover:text-ink">{t("tn.clear")}</Link>}
           </form>
           <nav aria-label={t("tn.filtersLabel")} className="flex flex-wrap gap-2">
             {TENANT_FILTERS.map((f) => (
-              <Link key={f} href={href(v.q, f)} aria-current={v.filter === f ? "page" : undefined}
+              <Link key={f} href={href(v.q, f, v.plan)} aria-current={v.filter === f ? "page" : undefined}
                 className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-medium ${v.filter === f ? "border-ink bg-ink text-white" : "border-line bg-surface text-ink hover:bg-canvas"}`}>
                 {t(`f.${f}`)} <span className={`text-xs ${v.filter === f ? "text-white/80" : "text-muted"}`}>{v.counts[f]}</span>
+              </Link>
+            ))}
+          </nav>
+          <nav aria-label={t("pf.label")} className="flex w-full flex-wrap items-center gap-2">
+            <span className="text-sm font-medium text-ink">{t("pf.label")}:</span>
+            {PLAN_FILTERS.map((p) => (
+              <Link key={p} href={href(v.q, v.filter, p)} aria-current={v.plan === p ? "page" : undefined}
+                className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-medium ${v.plan === p ? "border-ink bg-ink text-white" : "border-line bg-surface text-ink hover:bg-canvas"}`}>
+                {p === "all" ? t("pf.all") : t(`plan.${p}`)} <span className={`text-xs ${v.plan === p ? "text-white/80" : "text-muted"}`}>{v.planCounts[p]}</span>
               </Link>
             ))}
           </nav>
@@ -134,8 +145,8 @@ export default async function PlatformTenantsPage({ searchParams }: { searchPara
           <nav aria-label={ta("admin.pagination")} className="flex flex-wrap items-center justify-between gap-2 border-t border-line p-4 text-sm">
             <span className="text-muted">{ta("admin.pageOf", { page: v.page, pages: v.pages })}</span>
             <span className="flex gap-2">
-              {v.page > 1 && <Link rel="prev" href={href(v.q, v.filter, v.page - 1)} className="min-h-11 rounded-xl border border-line px-4 py-2.5 text-ink hover:bg-canvas">{ta("admin.prev")}</Link>}
-              {v.page < v.pages && <Link rel="next" href={href(v.q, v.filter, v.page + 1)} className="min-h-11 rounded-xl border border-line px-4 py-2.5 text-ink hover:bg-canvas">{ta("admin.next")}</Link>}
+              {v.page > 1 && <Link rel="prev" href={href(v.q, v.filter, v.plan, v.page - 1)} className="min-h-11 rounded-xl border border-line px-4 py-2.5 text-ink hover:bg-canvas">{ta("admin.prev")}</Link>}
+              {v.page < v.pages && <Link rel="next" href={href(v.q, v.filter, v.plan, v.page + 1)} className="min-h-11 rounded-xl border border-line px-4 py-2.5 text-ink hover:bg-canvas">{ta("admin.next")}</Link>}
             </span>
           </nav>
         )}

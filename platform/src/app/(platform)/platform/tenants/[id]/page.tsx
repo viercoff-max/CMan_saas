@@ -7,7 +7,9 @@ import { getLocale, makeT } from "@/lib/i18n";
 import { compactNumber } from "@/lib/platform/admin";
 import { CHANGE_REASONS, loadTenantDetail, SUSPEND_REASONS } from "@/lib/platform/console";
 import { consoleDict } from "@/lib/platform/console-dict";
-import { actorLabel, ago, describeEvent, intlLocale, shortDate, usd } from "@/lib/platform/format";
+import { formatUsd } from "@/lib/platform/ai-cost";
+import { actorLabel, ago, describeEvent, intlLocale, shortDate } from "@/lib/platform/format";
+import { ModelCostTable } from "../../ai-costs";
 import { DayBars, Kpi, Privacy, UsageBar } from "../../parts";
 import { TenantActions } from "./TenantActions";
 
@@ -56,7 +58,7 @@ export default async function PlatformTenantPage({ params }: { params: Promise<{
       <section className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi label={t("td.kpiConv")} value={nf.format(x.conversationsThisMonth)} hint={t("td.kpiConvHint")} />
         <Kpi label={t("td.kpiAi")} value={`${x.aiPct}%`} tone={x.aiPct >= 80 ? "warn" : undefined}
-          hint={t("td.kpiAiHint", { used: compactNumber(x.aiTokensThisMonth), cap: compactNumber(x.aiMonthlyTokenCap), cost: usd(v.costMonth) })}>
+          hint={t("td.kpiAiHint", { used: compactNumber(x.aiTokensThisMonth), cap: compactNumber(x.aiMonthlyTokenCap), cost: formatUsd(v.costMonth, intlLocale(locale)) })}>
           <UsageBar pct={x.aiPct} label={t("td.kpiAi")} />
         </Kpi>
         <Kpi label={t("td.kpiWaiting")} value={nf.format(v.stats.waiting)} tone={v.stats.urgent > 0 ? "bad" : undefined} hint={t("td.kpiWaitingHint", { n: v.stats.urgent })} />
@@ -85,6 +87,14 @@ export default async function PlatformTenantPage({ params }: { params: Promise<{
           </dl>
         </Card>
       </section>
+
+      <Card className="mb-4">
+        <h2 className="text-base font-semibold text-ink">{t("ai.detail")}</h2>
+        {v.ai
+          ? <ModelCostTable month={v.ai.current} locale={locale} t={t} caption={t("ai.detail")} />
+          : <p role="status" className="mt-3 text-sm text-muted">{t("ai.unavailable")}</p>}
+        <p className="mt-3 text-xs text-muted">{t("ai.estimatedNote", { model: v.ai?.defaultModel ?? "" })}</p>
+      </Card>
 
       <Card>
         <div className="flex flex-wrap items-baseline justify-between gap-2">

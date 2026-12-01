@@ -1,11 +1,13 @@
-// /platform/settings: how the platform is configured (read only). Platform admins only.
+// /platform/settings: how the platform is configured (read only, except the AI model price list). Platform admins only.
 // Integrations show configured / not configured: never a key, a prefix or its length.
 import { Badge, Card } from "@/components/ui";
 import { getLocale, makeT } from "@/lib/i18n";
 import { loadSettings, type SettingState } from "@/lib/platform/console";
 import { consoleDict } from "@/lib/platform/console-dict";
+import { PRICES_READ_ON } from "@/lib/platform/ai-cost";
 import { intlLocale, shortDate } from "@/lib/platform/format";
 import { Privacy } from "../parts";
+import { PriceEditor } from "./PriceEditor";
 
 export const dynamic = "force-dynamic";
 
@@ -90,8 +92,6 @@ export default async function PlatformSettingsPage() {
             <Row label={t("cf.model")} value={<code className="text-sm">{v.ai.model}</code>} />
             <Row label={t("cf.dailyCap")} value={tokens(v.ai.dailyCap)} hint={t("cf.dailyCapHint", { used: nf.format(v.ai.reservedToday) })} />
             <Row label={t("cf.newCap")} value={tokens(v.ai.newTenantCap)} hint={t("cf.newCapHint")} />
-            <Row label={t("cf.prices")} value={t("cf.pricesValue", { input: v.ai.prices.input.toFixed(2), output: v.ai.prices.output.toFixed(2) })}
-              hint={t(v.ai.customPrices ? "cf.pricesCustom" : "cf.pricesDefault")} />
           </dl>
         </Card>
 
@@ -102,6 +102,14 @@ export default async function PlatformSettingsPage() {
             <Row label={t("cf.retMask")} value={days(v.retention.legalHoldMask)} hint={t("cf.retMaskHint")} />
             <Row label={t("cf.retOutbox")} value={days(v.retention.outbox)} hint={t("cf.retOutboxHint")} />
           </dl>
+        </Card>
+
+        <Card className="lg:col-span-2">
+          <h2 className="text-base font-semibold text-ink">{t("pr.title")}</h2>
+          <p className="mt-1 max-w-3xl text-sm text-muted">{t("pr.hint", { date: PRICES_READ_ON })}</p>
+          <p className="mt-1 max-w-3xl text-sm text-muted">{t("pr.default", { model: v.ai.defaultModel })}</p>
+          {v.ai.defaultFromFallback && <p role="status" className="mt-1 max-w-3xl text-sm text-warn">{t("pr.fallback", { model: v.ai.defaultModel })}</p>}
+          {v.ai.prices ? <PriceEditor prices={v.ai.prices} /> : <p role="status" className="mt-3 text-sm text-muted">{t("pr.unavailable")}</p>}
         </Card>
 
         <Card className="lg:col-span-2">

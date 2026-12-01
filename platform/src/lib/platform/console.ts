@@ -5,16 +5,19 @@
 import { getData } from "../data";
 import { DataValidationError } from "../data/errors";
 import {
-  AUDIT_GLOBAL_TENANT, LEGAL_HOLD_LIFT_REASONS, type LeadStatus, type LegalHoldRow, type Member, type PlatformAdminRow, type PlatformAuditRow,
-  type PlatformStats, type SalesLead, type TenantInfo, type TenantOverview, type TenantPlan,
+  AUDIT_GLOBAL_TENANT, LEGAL_HOLD_LIFT_REASONS, type LeadStatus, type LegalHoldRow, type Member, type ModelPrice, type PlatformAdminRow,
+  type PlatformAuditRow, type PlatformStats, type SalesLead, type TenantInfo, type TenantOverview, type TenantPlan,
 } from "../data/types";
 import { hashKey, hit } from "../security/rate-limit";
 import { platformDailyCap } from "../engine/spend";
 import { deleteDemoBusiness } from "../demo/business";
 import { legalHoldMaskDays, outboxRetentionDays, retentionDays, salesLeadRetentionDays } from "../retention";
-import { isLeadStatus, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS } from "../data/rules";
+import { isLeadStatus, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS, validateModelPrice } from "../data/rules";
 import { selectProvider, type Provider } from "../engine/llm";
 import { aiPercent, parsePlatformQuery, recordPlatformView, requirePlatformAdmin, type PlatformAdmin } from "./admin";
+import { buildPriceBook, costOf, forecast, priceMonth, projectMonth, type Forecast, type MonthCost, type PriceBook } from "./ai-cost";
+
+export { projectMonth };
 
 const DAY_MS = 86_400_000;
 export const INACTIVE_DAYS = 30;
@@ -27,6 +30,11 @@ export const TENANT_FILTERS = ["all", "active", "suspended", "demo", "inactive",
 export type TenantFilter = (typeof TENANT_FILTERS)[number];
 export const parseFilter = (v: unknown): TenantFilter =>
   (TENANT_FILTERS as readonly string[]).includes(String(v)) ? (v as TenantFilter) : "all";
+
+/** `?plan=` of the businesses list: a plan, or "all" (any other value = all). */
+export const PLAN_FILTERS = ["all", "free", "pro", "business"] as const;
+export type PlanFilter = (typeof PLAN_FILTERS)[number];
+export const parsePlan = (v: unknown): PlanFilter => (typeof v === "string" && (PLAN_FILTERS as readonly string[]).includes(v) ? (v as PlanFilter) : "all");
 
 export interface TenantRow extends TenantOverview { demo: boolean; lastActivityAt: string | null; aiPct: number }
 
@@ -80,20 +88,7 @@ export function buildAlerts(rows: TenantRow[], stats: Pick<PlatformStats, "chann
   return out.sort((a, b) => rank[a.severity] - rank[b.severity]).slice(0, 20);
 }
 
-/** USD per million tokens; defaults are Claude Haiku 5.5 list prices (the engine's model). Env overrides them. */
-export function aiPrices(env: Record<string, string | undefined> = process.env): { input: number; output: number } {
-  const read = (v: string | undefined, d: number) => { const n = Number(v); return v && Number.isFinite(n) && n >= 0 ? n : d; };
-  return { input: read(env.AI_PRICE_INPUT_PER_MTOK, 0.1), output: read(env.AI_PRICE_OUTPUT_PER_MTOK, 0.5) };
-}
-export function aiCostUsd(input: number, output: number, p = aiPrices()): number {
-  return (input / 1e6) * p.input + (output / 1e6) * p.output;
-}
-/** Straight-line projection of this month's cost from the days elapsed (UTC). */
-export function projectMonth(cost: number, now: Date): number {
-  const days = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
-  const elapsed = (now.getTime() - Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)) / DAY_MS;
-  return elapsed > 0 ? (cost / elapsed) * days : cost;
-}
+// Cost and forecast formulas live in ./ai-cost.ts (pure, tested): one formula for every screen.
 
 // ---------------------------------------------------------------- loaders (admin only)
 
@@ -114,10 +109,47 @@ async function allTenantRows(now: Date): Promise<{ rows: TenantRow[]; stats: Pla
   return { rows, stats, period };
 }
 
+/** Async reads that must not take a page down (AI usage tables not migrated yet, a transient error): null instead. */
+async function safe<T>(fn: () => Promise<T>): Promise<T | null> {
+  try { return await fn(); } catch { return null; }
+}
+
+export interface AiView {
+  /** Last months, oldest first; the last one is the current month. */
+  months: MonthCost[];
+  current: MonthCost;
+  forecast: Forecast;
+  defaultModel: string;
+  /** The default model has no row in the price table (AI_PRICE_* or built-in fallback is used). */
+  defaultFromFallback: boolean;
+}
+
+/** Usage per model + price list -> priced months and forecast. null when the data cannot be read. */
+async function loadAi(now: Date, months: number, tenantId?: string): Promise<AiView | null> {
+  const data = getData();
+  const [usage, prices] = await Promise.all([
+    safe(() => data.platform.aiUsage({ now, months, tenantId })), safe(() => data.platform.modelPrices()),
+  ]);
+  if (!usage?.length || !prices) return null;
+  const book = buildPriceBook(prices);
+  const priced = usage.map((m) => priceMonth(m, book));
+  const current = priced[priced.length - 1];
+  return {
+    months: priced, current, forecast: forecast(priced.map((m) => ({ period: m.period, cost: m.cost })), now),
+    defaultModel: book.defaultModel, defaultFromFallback: book.defaultFromFallback,
+  };
+}
+
+/** Month cost when the per-model usage cannot be read: every token priced with the default price (estimate). */
+const flatCost = (input: number, output: number, book: PriceBook = buildPriceBook([])) =>
+  costOf({ input, cacheWrite: 0, cacheRead: 0, output }, book.defaultPrice);
+
 export interface OverviewView {
   admin: PlatformAdmin; days: 7 | 30; stats: PlatformStats; period: string;
   activeTenants: number; newTenants: number; demoTenants: number; conversations: number;
   aiTodayTokens: number; aiDailyCap: number; costMonth: number; costProjection: number;
+  /** Per model and per month cost + forecast (null: could not be read). */
+  ai: AiView | null;
   alerts: Alert[];
 }
 
@@ -128,22 +160,23 @@ export async function loadOverview(sp: Record<string, string | string[] | undefi
   const { rows, stats, period } = await allTenantRows(now);
   const ranged = await getData().platform.stats({ now, days });
   const since = now.getTime() - days * DAY_MS;
-  const costMonth = aiCostUsd(stats.aiInputTokens, stats.aiOutputTokens);
+  const ai = await loadAi(now, 6);
+  const costMonth = ai ? ai.current.cost : flatCost(stats.aiInputTokens, stats.aiOutputTokens);
   return {
-    admin, days, period, stats: { ...stats, byDay: ranged.byDay },
+    admin, days, period, stats: { ...stats, byDay: ranged.byDay }, ai,
     activeTenants: rows.filter((r) => r.status === "active" && !r.demo).length,
     newTenants: rows.filter((r) => Date.parse(r.createdAt) >= since).length,
     demoTenants: rows.filter((r) => r.demo).length,
     conversations: ranged.byDay.reduce((s, d) => s + d.count, 0),
     aiTodayTokens: await getData().platform.aiReservedToday(now), aiDailyCap: platformDailyCap(),
-    costMonth, costProjection: projectMonth(costMonth, now),
+    costMonth, costProjection: ai ? ai.forecast.close : projectMonth(costMonth, now),
     alerts: buildAlerts(rows, stats, now),
   };
 }
 
 export interface TenantsView {
-  admin: PlatformAdmin; filter: TenantFilter; q: string; page: number; pages: number; total: number;
-  items: TenantRow[]; counts: Record<TenantFilter, number>; period: string;
+  admin: PlatformAdmin; filter: TenantFilter; plan: PlanFilter; q: string; page: number; pages: number; total: number;
+  items: TenantRow[]; counts: Record<TenantFilter, number>; planCounts: Record<PlanFilter, number>; period: string;
 }
 export const TENANTS_PAGE = 25;
 
@@ -152,15 +185,20 @@ export async function loadTenants(sp: Record<string, string | string[] | undefin
   await recordPlatformView(admin.userId, now.getTime());
   const { q, page: pageN } = parsePlatformQuery(sp);
   const filter = parseFilter(Array.isArray(sp.filter) ? sp.filter[0] : sp.filter);
+  const plan = parsePlan(Array.isArray(sp.plan) ? sp.plan[0] : sp.plan);
   const { rows, period } = await allTenantRows(now);
   const needle = q.toLowerCase();
   const searched = needle ? rows.filter((r) => r.name.toLowerCase().includes(needle) || r.slug.toLowerCase().includes(needle)) : rows;
-  const matched = searched.filter((r) => matchesFilter(r, filter, now));
+  const byPlan = (r: TenantRow) => plan === "all" || r.plan === plan;
+  // Each group of counts honours the OTHER filter (status counts respect the plan; plan counts respect the status).
+  const matched = searched.filter((r) => matchesFilter(r, filter, now) && byPlan(r));
+  const inStatus = searched.filter((r) => matchesFilter(r, filter, now));
+  const planCounts = Object.fromEntries(PLAN_FILTERS.map((p) => [p, p === "all" ? inStatus.length : inStatus.filter((r) => r.plan === p).length])) as Record<PlanFilter, number>;
   const pages = Math.max(1, Math.ceil(matched.length / TENANTS_PAGE));
   const page = Math.min(pageN, pages);
   return {
-    admin, filter, q, page, pages, total: matched.length, period,
-    items: matched.slice((page - 1) * TENANTS_PAGE, page * TENANTS_PAGE), counts: filterCounts(searched, now),
+    admin, filter, plan, q, page, pages, total: matched.length, period, planCounts,
+    items: matched.slice((page - 1) * TENANTS_PAGE, page * TENANTS_PAGE), counts: filterCounts(searched.filter(byPlan), now),
   };
 }
 
@@ -168,6 +206,8 @@ export interface TenantDetailView {
   admin: PlatformAdmin; tenant: TenantRow; stats: PlatformStats; members: Pick<Member, "role" | "name" | "email">[];
   channels: { channel: string; status: string }[]; holds: LegalHoldRow[]; log: PlatformAuditRow[];
   costMonth: number;
+  /** This business's usage of the current month by model, priced (null: could not be read). Only this tenant's rows. */
+  ai: AiView | null;
 }
 
 /** null = no such tenant (the page shows a 404). */
@@ -179,18 +219,19 @@ export async function loadTenantDetail(tenantId: string, now = new Date()): Prom
   const { rows } = await allTenantRows(now);
   const tenant = rows.find((r) => r.id === base.id);
   if (!tenant) return null;
-  const [stats, members, holds, log] = await Promise.all([
+  const [stats, members, holds, log, ai] = await Promise.all([
     data.platform.stats({ now, days: 14, tenantId: tenant.id }),
     data.members.list(tenant.id).catch(() => [] as Member[]),
     data.platform.legalHolds({ tenantId: tenant.id }),
     data.platform.audit({ prefixes: ["platform.", "demo.", "privacy."], tenantId: tenant.id, limit: 30 }),
+    loadAi(now, 1, tenant.id),
   ]);
   return {
-    admin, tenant, stats, holds, log,
+    admin, tenant, stats, holds, log, ai,
     // The owner's contact is the platform's own customer record (not an end customer's data).
     members: members.map((m) => ({ role: m.role, name: m.name, email: m.role === "owner" ? m.email : "" })),
     channels: stats.channels.map(({ channel, status }) => ({ channel, status })),
-    costMonth: aiCostUsd(stats.aiInputTokens, stats.aiOutputTokens),
+    costMonth: ai ? ai.current.cost : flatCost(stats.aiInputTokens, stats.aiOutputTokens),
   };
 }
 
@@ -253,7 +294,11 @@ export function integrationStatus(env: Record<string, string | undefined> = proc
 
 export interface SettingsView {
   admin: PlatformAdmin; admins: PlatformAdminRow[]; backend: string;
-  ai: { provider: Provider; model: string; dailyCap: number; reservedToday: number; newTenantCap: number; prices: { input: number; output: number }; customPrices: boolean };
+  ai: {
+    provider: Provider; model: string; dailyCap: number; reservedToday: number; newTenantCap: number;
+    /** The platform price list (null: could not be read). */
+    prices: ModelPrice[] | null; defaultModel: string; defaultFromFallback: boolean; customPrices: boolean;
+  };
   retention: { conversations: number; legalHoldMask: number; outbox: number };
   integrations: IntegrationStatus[];
 }
@@ -261,14 +306,16 @@ export interface SettingsView {
 export async function loadSettings(now = new Date(), env: Record<string, string | undefined> = process.env): Promise<SettingsView> {
   const admin = await requirePlatformAdmin();
   const data = getData();
-  const [admins, reservedToday] = await Promise.all([data.platformAdmins.list(), data.platform.aiReservedToday(now)]);
+  const [admins, reservedToday, prices] = await Promise.all([data.platformAdmins.list(), data.platform.aiReservedToday(now), safe(() => data.platform.modelPrices())]);
   const { provider, model } = selectProvider(env); // the key it also returns is dropped here
+  const book = buildPriceBook(prices ?? [], env);
   return {
     admin, admins, backend: data.backend,
     ai: {
       provider, model, dailyCap: platformDailyCap(env), reservedToday,
       newTenantCap: data.backend === "supabase" ? SUPABASE_FREE_TOKEN_CAP : TENANT_DEFAULTS.aiMonthlyTokenCap,
-      prices: aiPrices(env), customPrices: !!(env.AI_PRICE_INPUT_PER_MTOK?.trim() || env.AI_PRICE_OUTPUT_PER_MTOK?.trim()),
+      prices, defaultModel: book.defaultModel, defaultFromFallback: book.defaultFromFallback,
+      customPrices: !!(env.AI_PRICE_INPUT_PER_MTOK?.trim() || env.AI_PRICE_OUTPUT_PER_MTOK?.trim()),
     },
     retention: { conversations: retentionDays(), legalHoldMask: legalHoldMaskDays(), outbox: outboxRetentionDays() },
     integrations: integrationStatus(env),
@@ -357,16 +404,40 @@ export async function liftLegalHold(tenantId: string, conversationId: string, re
   }
 }
 
+export interface PriceInput { model: string; label: string; input: number; cacheWrite: number; cacheRead: number; output: number }
+
+/** Adds or edits one model's prices (USD per million tokens). Audited with the model code only (never free text). */
+export async function setModelPrice(p: PriceInput): Promise<ActionResult> {
+  const admin = await guard();
+  if (!admin) return { ok: false, error: "rate_limited" };
+  let price: ModelPrice;
+  try {
+    price = validateModelPrice({ model: p.model, label: p.label, inputPerMtok: p.input, cacheWritePerMtok: p.cacheWrite, cacheReadPerMtok: p.cacheRead, outputPerMtok: p.output });
+  } catch {
+    return { ok: false, error: "invalid" };
+  }
+  try {
+    await getData().platform.setModelPrice(price, admin.userId);
+  } catch (e) {
+    return { ok: false, error: e instanceof DataValidationError ? "invalid" : "failed" };
+  }
+  await getData().audit.log(AUDIT_GLOBAL_TENANT, admin.userId, "platform.price.updated", price.model).catch(() => undefined);
+  return { ok: true };
+}
+
 // ---------------------------------------------------------------- sales contact requests (/contacto)
 // The platform's OWN prospects (people who asked to talk to sales), not a business's customers: the console may show
 // their contact data to platform admins. Status changes and deletions are audited with codes only (never the data).
-export interface SalesView { admin: PlatformAdmin; leads: SalesLead[]; newCount: number; retentionDays: number }
+export interface SalesView { admin: PlatformAdmin; leads: SalesLead[]; newCount: number; retentionDays: number; status: "all" | LeadStatus; plan: PlanFilter }
 
-export async function loadSales(status?: string): Promise<SalesView> {
+/** `status` and `plan` come from the URL: anything unknown means "all". Both filters combine. */
+export async function loadSales(status?: string, plan?: string): Promise<SalesView> {
   const admin = await requirePlatformAdmin();
   const data = getData();
-  const leads = await data.salesLeads.list(isLeadStatus(status) ? { status } : {});
-  return { admin, leads, newCount: await data.salesLeads.countNew(), retentionDays: salesLeadRetentionDays() };
+  const st = isLeadStatus(status) ? status : "all";
+  const pl = parsePlan(plan);
+  const leads = (await data.salesLeads.list(st === "all" ? {} : { status: st })).filter((l) => pl === "all" || l.plan === pl);
+  return { admin, leads, newCount: await data.salesLeads.countNew(), retentionDays: salesLeadRetentionDays(), status: st, plan: pl };
 }
 
 export async function setLeadStatus(id: string, status: string): Promise<ActionResult> {

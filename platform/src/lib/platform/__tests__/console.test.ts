@@ -8,7 +8,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactElement } from "react";
 import type { AuthState } from "@/lib/auth/session";
-import type { PlatformStats, PlatformTenantPatch, TenantOverview } from "@/lib/data/types";
+import type { AiUsageMonth, ModelPrice, PlatformStats, PlatformTenantPatch, SalesLead, TenantOverview } from "@/lib/data/types";
+import { DEFAULT_MODEL_PRICES } from "@/lib/data/rules";
+import { usageMonths } from "@/lib/data/platform-rules";
 
 const h = vi.hoisted(() => ({
   auth: { status: "anonymous" } as unknown,
@@ -20,6 +22,10 @@ const h = vi.hoisted(() => ({
   windows: new Map<string, number>(),
   demo: new Set<string>(),
   deleted: [] as string[],
+  tenantList: null as TenantOverview[] | null,
+  aiArgs: [] as { tenantId?: string; months?: number }[],
+  priceWrites: [] as { price: ModelPrice; by: string }[],
+  aiFails: false,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -70,6 +76,29 @@ const STATS: PlatformStats = {
   activity: [{ tenantId: "t-a", lastMessageAt: "2026-11-23T11:57:00Z" }, { tenantId: "t-c", lastMessageAt: "2026-10-01T00:00:00Z" }],
 };
 
+const MODEL_ROW = (model: string, requests: number, inputTokens: number, cacheWriteTokens: number, cacheReadTokens: number, outputTokens: number) =>
+  ({ model, requests, inputTokens, cacheWriteTokens, cacheReadTokens, outputTokens });
+/** Usage of the current month (NOW): t-a has its own rows; the platform-wide read adds a second business's. */
+function usageFor(months: number, tenantId?: string): AiUsageMonth[] {
+  const periods = usageMonths(new Date("2026-11-23T12:00:00Z"), months);
+  return periods.map((period, i): AiUsageMonth => {
+    const last = i === periods.length - 1;
+    if (tenantId && tenantId !== "t-a") return { period, total: { requests: 0, inputTokens: 0, outputTokens: 0 }, models: [] }; // other businesses: nothing
+    if (!last) return { period, total: { requests: 10, inputTokens: 1_000_000, outputTokens: 200_000 }, models: [] }; // before the model was recorded
+    const mine = [MODEL_ROW("claude-haiku-5-5", 20, 600_000, 100_000, 300_000, 100_000)];
+    const all = [...mine, MODEL_ROW("claude-sonnet-5-5", 5, 100_000, 0, 50_000, 20_000), MODEL_ROW("gpt-4o-mini", 1, 1000, 0, 0, 100)];
+    const models = tenantId ? mine : all;
+    const sum = (k: "requests" | "inputTokens" | "cacheWriteTokens" | "cacheReadTokens" | "outputTokens") => models.reduce((n, m) => n + m[k], 0);
+    // total input counts the cache too; 10 extra requests / 1000 tokens are "without breakdown".
+    return { period, total: { requests: sum("requests") + 10, inputTokens: sum("inputTokens") + sum("cacheWriteTokens") + sum("cacheReadTokens") + 1000, outputTokens: sum("outputTokens") + 500 }, models };
+  });
+}
+const LEADS: SalesLead[] = [
+  { id: "l-1", name: "Ana Pérez", company: "Ferretería Norte", email: "ana@example.test", phone: "+52 55 1234 5678", companySize: "mid", plan: "pro", message: "WhatsApp y correo", locale: "es", status: "new", createdAt: "2026-11-28T10:00:00Z", updatedAt: "2026-11-28T10:00:00Z" },
+  { id: "l-2", name: "Beto Ruiz", company: "", email: "beto@example.test", phone: "", companySize: "", plan: "", message: "Solo pregunto", locale: "es", status: "contacted", createdAt: "2026-11-27T10:00:00Z", updatedAt: "2026-11-27T10:00:00Z" },
+  { id: "l-3", name: "Cleo Sol", company: "Sol SA", email: "cleo@example.test", phone: "", companySize: "large", plan: "business", message: "Equipo grande", locale: "es", status: "new", createdAt: "2026-11-26T10:00:00Z", updatedAt: "2026-11-26T10:00:00Z" },
+];
+
 vi.mock("@/lib/data", () => ({
   getData: () => ({
     backend: "supabase",
@@ -81,7 +110,7 @@ vi.mock("@/lib/data", () => ({
       ]; },
     },
     tenants: {
-      listAll: async () => { h.calls.push("listAll"); return { items: TENANTS, total: TENANTS.length, period: "2026-11-01" }; },
+      listAll: async () => { h.calls.push("listAll"); const list = h.tenantList ?? TENANTS; return { items: list, total: list.length, period: "2026-11-01" }; },
       get: async (id: string) => { const t = TENANTS.find((x) => x.id === id); return t ? { ...t } : null; },
     },
     members: {
@@ -108,12 +137,17 @@ vi.mock("@/lib/data", () => ({
         return { ...t, ...patch };
       },
       liftLegalHold: async (...a: unknown[]) => { h.calls.push("platform.lift"); h.lifts.push(a); return a[1] === "c-1"; },
+      aiUsage: async (q: { tenantId?: string; months?: number } = {}) => {
+        h.calls.push("platform.aiUsage"); h.aiArgs.push({ tenantId: q.tenantId, months: q.months });
+        if (h.aiFails) throw new Error("relation does not exist");
+        return usageFor(q.months ?? 6, q.tenantId);
+      },
+      modelPrices: async () => { h.calls.push("platform.modelPrices"); if (h.aiFails) throw new Error("relation does not exist"); return [...DEFAULT_MODEL_PRICES]; },
+      setModelPrice: async (price: ModelPrice, by: string) => { h.calls.push("platform.setModelPrice"); h.priceWrites.push({ price, by }); },
     },
     audit: { log: async (tenantId: string, actor: string, action: string, detail = "") => { h.audit.push({ tenantId, actor, action, detail }); } },
     salesLeads: {
-      list: async () => { h.calls.push("platform.leads"); return [
-        { id: "l-1", name: "Ana Pérez", company: "Ferretería Norte", email: "ana@example.test", phone: "+52 55 1234 5678", companySize: "mid", plan: "pro", message: "WhatsApp y correo", locale: "es", status: "new", createdAt: "2026-11-28T10:00:00Z", updatedAt: "2026-11-28T10:00:00Z" },
-      ]; },
+      list: async (q: { status?: string } = {}) => { h.calls.push("platform.leads"); return LEADS.filter((l) => !q.status || l.status === q.status); },
       countNew: async () => { h.calls.push("platform.leads.count"); return 1; },
       setStatus: async (id: string, status: string) => { h.calls.push(`platform.leads.status:${id}:${status}`); return id === "l-1"; },
       delete: async (id: string) => { h.calls.push(`platform.leads.delete:${id}`); return id === "l-1"; },
@@ -122,8 +156,8 @@ vi.mock("@/lib/data", () => ({
 }));
 
 import {
-  aiCostUsd, buildAlerts, changePlan, deleteDemoTenant, integrationStatus, isInactive, liftLegalHold, loadAuditLog, loadCompliance,
-  loadOverview, loadSales, loadSettings, loadTenantDetail, loadTenants, matchesFilter, parseFilter, projectMonth, reactivateTenant, setAiCap,
+  buildAlerts, changePlan, deleteDemoTenant, integrationStatus, isInactive, liftLegalHold, loadAuditLog, loadCompliance,
+  loadOverview, loadSales, loadSettings, loadTenantDetail, loadTenants, matchesFilter, parseFilter, parsePlan, projectMonth, reactivateTenant, setAiCap, setModelPrice,
   suspendTenant, setLeadStatus, deleteLead, type TenantRow,
 } from "@/lib/platform/console";
 import { actorLabel, describeEvent } from "@/lib/platform/format";
@@ -135,6 +169,8 @@ import CompliancePage from "@/app/(platform)/platform/compliance/page";
 import AuditPage from "@/app/(platform)/platform/audit/page";
 import SettingsPage from "@/app/(platform)/platform/settings/page";
 import SalesPage from "@/app/(platform)/platform/sales/page";
+import TenantsPage from "@/app/(platform)/platform/tenants/page";
+import { setModelPriceAction } from "@/app/(platform)/platform/actions";
 
 const session = (userId: string, role: "owner" | "admin" | "agent"): AuthState => ({
   status: "ok", session: { userId, tenantId: "t-a", role, name: "Persona", email: `${userId}@example.test`, tenants: [{ id: "t-a", name: "Panadería Uno", role }] },
@@ -147,6 +183,7 @@ beforeEach(() => {
   h.auth = { status: "anonymous" };
   h.admins = new Set(["u-platform"]);
   h.calls = []; h.audit = []; h.updates = []; h.lifts = []; h.windows = new Map(); h.demo = new Set(["t-d"]); h.deleted = [];
+  h.tenantList = null; h.aiArgs = []; h.priceWrites = []; h.aiFails = false;
 });
 
 describe("access (cross-tenant negative)", () => {
@@ -154,7 +191,9 @@ describe("access (cross-tenant negative)", () => {
     loadOverview({}, NOW), loadTenants({}, NOW), loadTenantDetail("t-a", NOW), loadCompliance(NOW), loadAuditLog(NOW), loadSettings(NOW, {}),
     suspendTenant("t-a", "payment", "panaderia-uno"), reactivateTenant("t-b"), changePlan("t-a", "business", "upgrade"),
     setAiCap("t-a", 5, "season"), deleteDemoTenant("t-d", "demo-abc"), liftLegalHold("t-a", "c-1", "resolved"),
-    loadSales(), setLeadStatus("l-1", "contacted"), deleteLead("l-1"),
+    loadSales(), loadSales("new", "pro"), setLeadStatus("l-1", "contacted"), deleteLead("l-1"),
+    setModelPrice({ model: "claude-haiku-5-5", label: "x", input: 1, cacheWrite: 1, cacheRead: 1, output: 1 }),
+    loadTenants({ plan: "pro" }, NOW), setModelPriceAction({ model: "claude-haiku-5-5", label: "x", input: 1, cacheWrite: 1, cacheRead: 1, output: 1 }),
   ];
   for (const role of ["owner", "admin", "agent"] as const) {
     it(`a tenant ${role} gets a 404 everywhere and nothing cross-tenant runs`, async () => {
@@ -163,6 +202,8 @@ describe("access (cross-tenant negative)", () => {
       expect(h.calls.filter((c) => c.startsWith("platform.") || c === "listAll")).toEqual([]);
       expect(h.audit).toEqual([]);
       expect(h.updates).toEqual([]);
+      expect(h.priceWrites).toEqual([]);
+      expect(h.aiArgs).toEqual([]); // no AI usage read (cross-tenant) before the admin check
     });
   }
   it("anonymous visitors too", async () => {
@@ -209,6 +250,27 @@ describe("actions (platform admin)", () => {
     expect(await liftLegalHold("t-a", "c-9", "resolved")).toEqual({ ok: false, error: "not_found" });
   });
 
+  it("model prices: validated, audited with the model code only, rate limited like the other actions", async () => {
+    const ok = { model: "claude-haiku-5-5", label: "Claude Haiku 5.5", input: 0.12, cacheWrite: 0.15, cacheRead: 0.012, output: 0.6 };
+    expect(await setModelPrice({ ...ok, model: "Bad Model" })).toEqual({ ok: false, error: "invalid" });
+    expect(await setModelPrice({ ...ok, input: -1 })).toEqual({ ok: false, error: "invalid" });
+    expect(await setModelPrice({ ...ok, output: 1000.5 })).toEqual({ ok: false, error: "invalid" });
+    expect(await setModelPrice({ ...ok, cacheRead: 0.00001 })).toEqual({ ok: false, error: "invalid" });
+    expect(await setModelPrice({ ...ok, input: Number.NaN })).toEqual({ ok: false, error: "invalid" });
+    expect(h.priceWrites).toEqual([]);
+    expect(h.audit).toEqual([]);
+    expect(await setModelPrice(ok)).toEqual({ ok: true });
+    expect(h.priceWrites).toEqual([{ price: { model: "claude-haiku-5-5", label: "Claude Haiku 5.5", inputPerMtok: 0.12, cacheWritePerMtok: 0.15, cacheReadPerMtok: 0.012, outputPerMtok: 0.6 }, by: "u-platform" }]);
+    expect(h.audit).toEqual([{ tenantId: "system", actor: "u-platform", action: "platform.price.updated", detail: "claude-haiku-5-5" }]);
+    expect(JSON.stringify(h.audit)).not.toMatch(/0\.12|Claude Haiku 5\.5/); // codes only: no prices, no label
+    // The server action validates with zod before anything runs and answers without leaking the record.
+    expect(await setModelPriceAction({ ...ok, model: "NOPE" })).toEqual({ ok: false, error: "invalid" });
+    expect(await setModelPriceAction({ ...ok, input: 5000 })).toEqual({ ok: false, error: "invalid" });
+    expect(await setModelPriceAction({ ...ok, extra: 1, input: "x" })).toEqual({ ok: false, error: "invalid" });
+    expect(await setModelPriceAction({ ...ok, model: "claude-opus-5-5", label: "Opus" })).toEqual({ ok: true });
+    expect(h.priceWrites.map((w) => w.price.model)).toEqual(["claude-haiku-5-5", "claude-opus-5-5"]);
+  });
+
   it("is rate limited per admin (60 per hour)", async () => {
     for (let i = 0; i < 60; i++) await reactivateTenant("t-b");
     expect(await reactivateTenant("t-b")).toEqual({ ok: false, error: "rate_limited" });
@@ -225,7 +287,20 @@ describe("loaders and pages (platform admin)", () => {
     expect(v.demoTenants).toBe(1);
     expect(v.conversations).toBe(8);
     expect(v.aiTodayTokens).toBe(2_050_000);
-    expect(v.costMonth).toBeCloseTo(0.4, 5); // 2M in x 0.10 + 0.4M out x 0.50
+    // haiku 600k in + 100k cache write + 300k cache read + 100k out; sonnet 100k in + 50k cache read + 20k out; gpt-4o-mini
+    // (no price: haiku's, estimated) 1k in + 100 out; "without breakdown": 1000 in + 500 out at haiku's price.
+    const haiku = (600_000 * 0.1 + 100_000 * 0.125 + 300_000 * 0.01 + 100_000 * 0.5) / 1e6;
+    const sonnet = (100_000 * 2 + 50_000 * 0.1 + 20_000 * 10) / 1e6;
+    const gpt = (1000 * 0.1 + 100 * 0.5) / 1e6;
+    const rest = (1000 * 0.1 + 500 * 0.5) / 1e6;
+    expect(v.costMonth).toBeCloseTo(haiku + sonnet + gpt + rest, 8);
+    expect(v.ai?.current.rows.map((r) => [r.model, r.estimated, r.unattributed])).toEqual([
+      ["claude-haiku-5-5", false, false], ["claude-sonnet-5-5", false, false], ["gpt-4o-mini", true, false], ["", true, true],
+    ]);
+    expect(v.ai?.months).toHaveLength(6);
+    expect(v.ai?.forecast.lowData).toBe(false); // 5 completed months with data
+    expect(v.costProjection).toBeCloseTo(v.ai!.forecast.close, 10);
+    expect(h.aiArgs).toEqual([{ tenantId: undefined, months: 6 }]);
     expect(v.alerts.map((a) => [a.kind, a.tenantId])).toEqual([["channel_error", "t-a"], ["cap_reached", "t-c"], ["near_cap", "t-d"], ["inactive", "t-c"]]);
     const page = html(await OverviewPage({ searchParams: Promise.resolve({}) }));
     expect(page).toContain("Resumen de la plataforma");
@@ -233,6 +308,40 @@ describe("loaders and pages (platform admin)", () => {
     expect(page).toContain("Llegó a su tope de IA (100%)");
     expect(page).toContain('href="/platform/tenants/t-a"');
     expect(page).toContain("Por privacidad");
+    // AI and costs section: per model, 6 months, forecast, fixed note; accessible tables (caption + header scopes).
+    expect(page).toContain("IA y costos");
+    expect(page).toContain("Claude Haiku 5.5");
+    expect(page).toContain("Claude Sonnet 5.5");
+    expect(page).toContain("Sin desglose por modelo");
+    expect(page).toContain("estimado");
+    expect(page).toContain("Cierre estimado de este mes");
+    expect(page).toContain("Precios de lista de Anthropic");
+    expect(page).toContain("2026-11-30");
+    expect(page).toContain("<caption");
+    expect(page).toContain('scope="col"');
+    expect(page).toContain('scope="row"');
+    // Money is formatted as USD; no message text or customer data anywhere.
+    expect(page).toMatch(/\$\d/);
+    expect(page).not.toMatch(/@example\.test/);
+  });
+
+  it("overview with no per-model data (migration not applied yet): the section says so and the cost still shows", async () => {
+    h.aiFails = true;
+    const v = await loadOverview({}, NOW);
+    expect(v.ai).toBeNull();
+    expect(v.costMonth).toBeCloseTo(0.4, 5); // fallback: every token at the default price (2M in x 0.10 + 0.4M out x 0.50)
+    const page = html(await OverviewPage({ searchParams: Promise.resolve({}) }));
+    expect(page).toContain("No se pudieron leer los datos de IA por modelo");
+  });
+
+  it("overview forecast with few months says so instead of inventing a trend", async () => {
+    const f = (await loadOverview({}, NOW)).ai!.forecast;
+    expect(f.months).toHaveLength(3);
+    // 1 completed month only: flat at the estimated close.
+    const { forecast } = await import("@/lib/platform/ai-cost");
+    const flat = forecast([{ period: "2026-10-01", cost: 3 }, { period: "2026-11-01", cost: 1 }], NOW);
+    expect(flat.lowData).toBe(true);
+    expect(flat.months.every((m) => m.low === flat.close && m.high === flat.close)).toBe(true);
   });
 
   it("tenant filters", async () => {
@@ -245,6 +354,41 @@ describe("loaders and pages (platform admin)", () => {
     expect(all.counts).toMatchObject({ all: 4, active: 2, suspended: 1, demo: 1, inactive: 1, near_cap: 2 });
   });
 
+  it("plan filter: valid plans only (anything else = all), combinable with status and search, with counts per plan", async () => {
+    expect(parsePlan("pro")).toBe("pro");
+    expect(parsePlan("gold")).toBe("all");
+    expect(parsePlan(["free"])).toBe("all");
+    expect(parsePlan(undefined)).toBe("all");
+    expect((await loadTenants({ plan: "free" }, NOW)).items.map((x) => x.id)).toEqual(["t-b", "t-c", "t-d"]);
+    expect((await loadTenants({ plan: "pro" }, NOW)).items.map((x) => x.id)).toEqual(["t-a"]);
+    expect((await loadTenants({ plan: "business" }, NOW)).total).toBe(0);
+    expect((await loadTenants({ plan: "<script>" }, NOW)).plan).toBe("all");
+    // plan + status
+    expect((await loadTenants({ plan: "free", filter: "active" }, NOW)).items.map((x) => x.id)).toEqual(["t-c"]);
+    expect((await loadTenants({ plan: "free", filter: "suspended" }, NOW)).items.map((x) => x.id)).toEqual(["t-b"]);
+    // plan + search
+    expect((await loadTenants({ plan: "free", q: "taller" }, NOW)).items.map((x) => x.id)).toEqual(["t-b"]);
+    expect((await loadTenants({ plan: "pro", q: "taller" }, NOW)).items).toEqual([]);
+    // counts per plan honour the status filter and the search; status counts honour the plan
+    const v = await loadTenants({ filter: "suspended" }, NOW);
+    expect(v.planCounts).toEqual({ all: 1, free: 1, pro: 0, business: 0 });
+    expect((await loadTenants({}, NOW)).planCounts).toEqual({ all: 4, free: 3, pro: 1, business: 0 });
+    expect((await loadTenants({ plan: "pro" }, NOW)).counts).toMatchObject({ all: 1, suspended: 0 });
+  });
+
+  it("plan filter survives search, status filter and pagination in the page links", async () => {
+    h.tenantList = Array.from({ length: 30 }, (_, i) => ({ ...TENANTS[2], id: `f-${i}`, name: `Libre ${String(i).padStart(2, "0")}`, slug: `libre-${i}`, plan: "free" as const, aiTokensThisMonth: 0 }));
+    const v = await loadTenants({ plan: "free", filter: "active", q: "libre", page: "1" }, NOW);
+    expect(v.pages).toBe(2);
+    const page = html(await TenantsPage({ searchParams: Promise.resolve({ plan: "free", filter: "active", q: "libre" }) }));
+    expect(page).toContain("/platform/tenants?q=libre&amp;filter=active&amp;plan=free&amp;page=2"); // next page keeps all three
+    expect(page).toContain('name="plan" value="free"'); // the search form keeps the plan
+    expect(page).toContain('aria-label="Plan"');
+    const plain = html(await TenantsPage({ searchParams: Promise.resolve({ plan: "nope" }) }));
+    expect(plain).toContain("Todos los planes");
+    expect(plain).not.toContain('name="plan"');
+  });
+
   it("tenant detail: owner contact only, no other member's email; unknown id is a 404", async () => {
     const page = html(await TenantPage({ params: Promise.resolve({ id: "t-a" }) }));
     expect(page).toContain("Panadería Uno");
@@ -252,6 +396,12 @@ describe("loaders and pages (platform admin)", () => {
     expect(page).not.toContain("agente-secreto@example.test");
     expect(page).toContain("Cambió el tope de IA · 2M → 3M · Temporada alta");
     expect(page).toContain("Suspender");
+    // This business's own AI by model: only t-a's rows were read (never the platform-wide ones).
+    expect(h.aiArgs).toEqual([{ tenantId: "t-a", months: 1 }]);
+    expect(page).toContain("IA de este mes por modelo");
+    expect(page).toContain("Claude Haiku 5.5");
+    expect(page).not.toContain("Claude Sonnet 5.5"); // belongs to another business in the platform-wide totals
+    expect(page).not.toContain("gpt-4o-mini");
     expect(await rejection(TenantPage({ params: Promise.resolve({ id: "nope" }) }))).toBe("NEXT_HTTP_ERROR_FALLBACK;404");
   });
 
@@ -268,6 +418,39 @@ describe("loaders and pages (platform admin)", () => {
     const rows = h.audit.filter((a) => a.action.startsWith("platform.lead."));
     expect(rows.map((a) => [a.action, a.detail])).toEqual([["platform.lead.status", "contacted"], ["platform.lead.deleted", ""]]);
     expect(JSON.stringify(rows)).not.toMatch(/Ana|ana@|1234/); // no personal data in the log
+  });
+
+  it("tenant detail of another business never shows t-a's usage (cross-tenant negative)", async () => {
+    const page = html(await TenantPage({ params: Promise.resolve({ id: "t-c" }) }));
+    expect(h.aiArgs).toEqual([{ tenantId: "t-c", months: 1 }]);
+    expect(page).toContain("Todavía no hay uso de IA este mes.");
+    expect(page).not.toContain("Claude Haiku 5.5");
+    const v = await loadTenantDetail("t-c", NOW);
+    expect(v?.ai?.current.rows).toEqual([]);
+    expect(v?.costMonth).toBe(0);
+  });
+
+  it("sales: plan of interest in its own column; filters by status and plan combine; unknown values mean all", async () => {
+    const all = await loadSales();
+    expect(all.leads.map((l) => l.id)).toEqual(["l-1", "l-2", "l-3"]);
+    expect((await loadSales(undefined, "pro")).leads.map((l) => l.id)).toEqual(["l-1"]);
+    expect((await loadSales("new", "business")).leads.map((l) => l.id)).toEqual(["l-3"]);
+    expect((await loadSales("contacted", "pro")).leads).toEqual([]);
+    expect((await loadSales("new")).leads.map((l) => l.id)).toEqual(["l-1", "l-3"]);
+    expect((await loadSales("bogus", "gold")).leads).toHaveLength(3);
+    const page = html(await SalesPage({ searchParams: Promise.resolve({}) }));
+    expect(page).toContain("Plan de interés");
+    expect(page).toContain("Sin definir"); // Beto asked no plan
+    expect(page).toContain("Pro");
+    expect(page).toContain("Mediana"); // company size stays in the person's cell
+    expect(page).toContain('href="/platform/sales?plan=pro"');
+    expect(page).toContain('href="/platform/sales?status=new"'); // status links keep no plan when none is chosen
+    const both = html(await SalesPage({ searchParams: Promise.resolve({ status: "new", plan: "business" }) }));
+    expect(both).toContain("Cleo Sol");
+    expect(both).not.toContain("Ana Pérez");
+    expect(both).not.toContain("Beto Ruiz");
+    expect(both).toContain('href="/platform/sales?status=contacted&amp;plan=business"'); // each filter keeps the other
+    expect(both).toContain('href="/platform/sales?status=new"'); // "all plans" keeps the status
   });
 
   it("compliance and log pages", async () => {
@@ -288,14 +471,18 @@ describe("loaders and pages (platform admin)", () => {
     const v = await loadSettings(NOW, env);
     expect(v.admins.map((a) => a.userId)).toEqual(["u-platform", "u-other"]);
     expect(v.ai).toMatchObject({ provider: "anthropic", model: "claude-haiku-5-5", dailyCap: 4_000_000, reservedToday: 2_050_000, newTenantCap: 300_000, customPrices: true });
-    expect(v.ai.prices).toEqual({ input: 0.2, output: 0.5 });
+    expect(v.ai.prices).toEqual([...DEFAULT_MODEL_PRICES]);
+    expect(v.ai).toMatchObject({ defaultModel: "claude-haiku-5-5", defaultFromFallback: false });
     expect(v.retention).toEqual({ conversations: 90, legalHoldMask: 365, outbox: 30 });
     expect(JSON.stringify(v)).not.toMatch(/SECRET/);
     for (const [k, val] of Object.entries(env)) vi.stubEnv(k, val);
     let page: string;
     try { page = html(await SettingsPage()); } finally { vi.unstubAllEnvs(); }
     expect(page).toContain("Anthropic (Claude)");
-    expect(page).toContain("$0.20 entrada");
+    expect(page).toContain("Precios de los modelos de IA");
+    expect(page).toContain("claude-sonnet-5-5");
+    expect(page).toContain("platform.claude.com/docs/en/about-claude/pricing");
+    expect(page).toContain('<form');
     expect(page).toContain("Administradores de la plataforma");
     expect(page).toContain("carla@example.test");
     expect(page).toContain("(tú)");
@@ -332,8 +519,7 @@ describe("pure helpers", () => {
     const alerts = buildAlerts([row({ id: "x", status: "suspended", aiPct: 100 })], { channelErrors: [{ tenantId: "x", channel: "telegram" }] }, NOW);
     expect(alerts.map((a) => a.kind)).toEqual(["channel_error"]); // a suspended business gets no cap alert
   });
-  it("cost and projection", () => {
-    expect(aiCostUsd(1_000_000, 1_000_000, { input: 0.1, output: 0.5 })).toBeCloseTo(0.6);
+  it("projection (the cost formulas themselves are tested in ai-cost.test.ts)", () => {
     expect(projectMonth(1, new Date("2026-11-16T00:00:00Z"))).toBeCloseTo(2, 5); // 15 of 30 days
   });
   it("audit lines are codes turned into words; actors have no names", () => {
@@ -348,6 +534,10 @@ describe("pure helpers", () => {
   });
   it("every channel (and the simulator) has a name", () => {
     for (const ch of ["telegram", "whatsapp", "instagram", "messenger", "manychat", "simulator"]) expect(t(`ch.${ch}`)).not.toBe(`ch.${ch}`);
+  });
+  it("audit line of a price change names the model and nothing else", () => {
+    expect(describeEvent("platform.price.updated", "claude-haiku-5-5", t)).toBe("Cambió los precios del modelo claude-haiku-5-5");
+    expect(describeEvent("platform.price.updated", "claude-haiku-5-5", makeT(consoleDict, "en"))).toBe("Changed the prices of model claude-haiku-5-5");
   });
   it("every Spanish key has an English one", () => {
     expect(Object.keys(consoleDict.en).sort()).toEqual(Object.keys(consoleDict.es).sort());

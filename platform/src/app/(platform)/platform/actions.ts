@@ -4,8 +4,9 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import {
-  changePlan, deleteDemoTenant, deleteLead, liftLegalHold, reactivateTenant, setAiCap, setLeadStatus, suspendTenant, type ActionResult,
+  changePlan, deleteDemoTenant, deleteLead, liftLegalHold, reactivateTenant, setAiCap, setLeadStatus, setModelPrice, suspendTenant, type ActionResult,
 } from "@/lib/platform/console";
+import { MODEL_RE } from "@/lib/data/rules";
 
 const id = z.string().min(1).max(80);
 const bad: ActionResult = { ok: false, error: "invalid" };
@@ -63,4 +64,15 @@ export async function deleteLeadAction(input: unknown): Promise<ActionResult> {
   const p = z.object({ id: z.string().min(1).max(80) }).safeParse(input);
   if (!p.success) return bad;
   return done(await deleteLead(p.data.id));
+}
+
+/** USD per million tokens: 0..1000 with at most 4 decimals (same rule as the table's CHECK constraints). */
+const price = z.number().min(0).max(1000).refine((n) => Math.abs(n * 1e4 - Math.round(n * 1e4)) < 1e-6);
+
+export async function setModelPriceAction(input: unknown): Promise<ActionResult> {
+  const p = z.object({
+    model: z.string().regex(MODEL_RE), label: z.string().max(80), input: price, cacheWrite: price, cacheRead: price, output: price,
+  }).safeParse(input);
+  if (!p.success) return bad;
+  return done(await setModelPrice(p.data));
 }

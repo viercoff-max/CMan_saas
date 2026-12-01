@@ -6,7 +6,9 @@ import { getLocale, makeT } from "@/lib/i18n";
 import { compactNumber } from "@/lib/platform/admin";
 import { loadOverview } from "@/lib/platform/console";
 import { consoleDict } from "@/lib/platform/console-dict";
-import { ago, intlLocale, usd } from "@/lib/platform/format";
+import { formatUsd } from "@/lib/platform/ai-cost";
+import { ago, intlLocale } from "@/lib/platform/format";
+import { AiCostsSection } from "./ai-costs";
 import { DayBars, Kpi, Privacy, UsageBar } from "./parts";
 
 export const dynamic = "force-dynamic";
@@ -62,7 +64,7 @@ export default async function PlatformOverviewPage({ searchParams }: { searchPar
             <span className="text-xs text-muted">{t("ov.chartDays", { days: v.days })} · {t("ov.chartTotal", { n: nf.format(v.conversations) })}</span>
           </div>
           <DayBars days={s.byDay} t={t} label={`${t("ov.chart")} · ${t("ov.chartTotal", { n: v.conversations })}`} />
-          <p className="mt-3 text-sm text-ink">{t("ov.cost", { cost: usd(v.costMonth), proj: usd(v.costProjection) })}</p>
+          <p className="mt-3 text-sm text-ink">{t("ov.cost", { cost: formatUsd(v.costMonth, intlLocale(locale)), proj: formatUsd(v.costProjection, intlLocale(locale)) })}</p>
           <p className="text-xs text-muted">{t("ov.costNote")}</p>
         </Card>
         <Card>
@@ -87,6 +89,8 @@ export default async function PlatformOverviewPage({ searchParams }: { searchPar
           )}
         </Card>
       </section>
+
+      <AiCostsSection ai={v.ai} locale={locale} t={t} />
 
       <section className="grid gap-4 md:grid-cols-3">
         <Card>
