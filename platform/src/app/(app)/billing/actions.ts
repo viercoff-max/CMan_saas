@@ -1,0 +1,74 @@
+"use server";
+// "Plan y uso" actions. Subscribing and the payment portal are OWNER-only (requireRole("owner") answers 403 to anyone
+// else); the fiscal data form is for owner and admin. The browser never sends a price or a tenant: both come from the
+// server (session + our own stored offer). Nothing here logs amounts, e-mails or tax data.
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { requireRole } from "@/lib/auth";
+import { getLocale } from "@/lib/i18n";
+import { auditEvent } from "@/lib/audit-events";
+import { appBaseUrl } from "@/lib/auth/base-url";
+import { openPortal, startCheckout, type BillingActor } from "@/lib/billing/flows";
+import { getData } from "@/lib/data";
+import { DataValidationError } from "@/lib/data/errors";
+import type { Session } from "@/lib/auth/session";
+
+async function actor(s: Session): Promise<BillingActor> {
+  return { tenantId: s.tenantId, userId: s.userId, email: s.email, role: s.role, locale: await getLocale() };
+}
+
+/** Starts Stripe Checkout for "pro" (STRIPE_PRO_PRICE_ID) or "business" (this business's own open quote). */
+export async function subscribeAction(form: FormData): Promise<void> {
+  const s = await requireRole("owner");
+  const plan = form.get("plan") === "business" ? "business" : "pro";
+  const r = await startCheckout(await actor(s), plan, await appBaseUrl());
+  if (r.ok) redirect(r.url);
+  redirect(`/billing?billing_error=${r.error}`);
+}
+
+/** Opens the Stripe Customer Portal (change card, receipts, cancel). */
+export async function portalAction(): Promise<void> {
+  const s = await requireRole("owner");
+  const r = await openPortal(await actor(s), await appBaseUrl());
+  if (r.ok) redirect(r.url);
+  redirect(`/billing?billing_error=${r.error}`);
+}
+
+// ---------------------------------------------------------------- fiscal data (CFDI)
+export type TaxState = { status: "idle" | "saved" | "deleted" | "invalid" | "failed"; field?: string };
+
+const Tax = z.object({
+  rfc: z.string().max(40), legalName: z.string().max(400), taxRegime: z.string().max(10),
+  postalCode: z.string().max(10), cfdiUse: z.string().max(10), email: z.string().max(400),
+});
+
+export async function saveTaxInfoAction(_prev: TaxState, form: FormData): Promise<TaxState> {
+  const s = await requireRole("admin");
+  const str = (k: string) => String(form.get(k) ?? "");
+  const p = Tax.safeParse({ rfc: str("rfc"), legalName: str("legalName"), taxRegime: str("taxRegime"), postalCode: str("postalCode"), cfdiUse: str("cfdiUse"), email: str("email") });
+  if (!p.success) return { status: "invalid" };
+  try {
+    await getData().billing.saveTaxInfo(s.tenantId, p.data);
+  } catch (e) {
+    if (e instanceof DataValidationError) return { status: "invalid", field: e.field };
+    console.error("[billing] fiscal data not saved");
+    return { status: "failed" };
+  }
+  await auditEvent(s.tenantId, s.userId, "billing.tax_info_saved", ""); // never the data itself
+  revalidatePath("/billing");
+  return { status: "saved" };
+}
+
+export async function deleteTaxInfoAction(): Promise<TaxState> {
+  const s = await requireRole("admin");
+  try {
+    await getData().billing.deleteTaxInfo(s.tenantId);
+  } catch {
+    console.error("[billing] fiscal data not deleted");
+    return { status: "failed" };
+  }
+  await auditEvent(s.tenantId, s.userId, "billing.tax_info_deleted", "");
+  revalidatePath("/billing");
+  return { status: "deleted" };
+}

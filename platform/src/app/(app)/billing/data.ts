@@ -1,6 +1,8 @@
 // Server-side loader for "Plan y uso" and the dashboard AI KPI. Every read is scoped to the ACTIVE tenant.
 import { getData } from "@/lib/data";
-import type { TenantPlan } from "@/lib/data/types";
+import { hasRole } from "@/lib/auth/roles";
+import { billingEnabled, getProPrice, type ProPrice } from "@/lib/billing/stripe";
+import type { BillingOffer, TaxInfo, TenantBilling, TenantPlan } from "@/lib/data/types";
 import { countConversationsThisMonth, renewalDate, usageMeter, type UsageMeter } from "./usage";
 
 /** Conversations are counted from the newest rows; more than this shows as "N+" (see docs/REQUESTS.md). */
@@ -27,4 +29,34 @@ export async function loadUsageSummary(tenantId: string, now: Date = new Date())
     getData().conversations.list(tenantId, { limit: CONVERSATION_SCAN_LIMIT }),
   ]);
   return { ...ai, conversations: countConversationsThisMonth(rows, now), conversationsCapped: rows.length >= CONVERSATION_SCAN_LIMIT };
+}
+
+// ---------------------------------------------------------------- subscription state (only when Stripe is configured)
+export interface BillingView {
+  /** STRIPE_SECRET_KEY is set. false = everything below is empty and the screen is exactly as before Stripe. */
+  enabled: boolean;
+  proPrice: ProPrice | null;
+  billing: TenantBilling | null;
+  /** This business's open "Negocio" quote. */
+  offer: BillingOffer | null;
+  /** Fiscal data (owner / admin only). */
+  tax: TaxInfo | null;
+}
+export const NO_BILLING: BillingView = { enabled: false, proPrice: null, billing: null, offer: null, tax: null };
+
+/** A read that must not take the page down (migration not applied yet, Stripe unreachable): null instead. */
+async function safe<T>(fn: () => Promise<T>): Promise<T | null> {
+  try { return await fn(); } catch { return null; }
+}
+
+export async function loadBillingView(tenantId: string, role: string): Promise<BillingView> {
+  if (!billingEnabled()) return NO_BILLING;
+  const data = getData();
+  const [proPrice, billing, offer, tax] = await Promise.all([
+    getProPrice(),
+    safe(() => data.billing.get(tenantId)),
+    safe(() => data.billing.openOffer(tenantId)),
+    hasRole(role, "admin") ? safe(() => data.billing.getTaxInfo(tenantId)) : Promise.resolve(null),
+  ]);
+  return { enabled: true, proPrice, billing, offer, tax };
 }

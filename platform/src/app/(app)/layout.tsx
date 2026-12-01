@@ -12,6 +12,9 @@ import { loadInboxCounts } from "./inbox/counts";
 import { isDemoBusiness } from "@/lib/demo/business";
 import { DemoBanner } from "./DemoBanner";
 import { NoticeListener } from "@/components/NoticeListener";
+import { BillingBanner } from "./BillingBanner";
+import { billingEnabled } from "@/lib/billing/stripe";
+import { getData } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
@@ -24,11 +27,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const locale = await getLocale();
   const tenantName = session.tenants.find((t) => t.id === session.tenantId)?.name || session.tenantId;
   const supabaseMode = authBackend() === "supabase";
-  const [{ counts }, brand, demo] = await Promise.all([
+  const [{ counts }, brand, demo, billingStatus] = await Promise.all([
     loadInboxCounts(session.tenantId), // same loader as the inbox banner and the dashboard KPI
     // Tenant theme computed HERE (server side) and applied as an inline style: no flash of the default colours.
     loadShellBrand(session.tenantId, tenantName),
     supabaseMode ? isDemoBusiness(session.tenantId).catch(() => false) : Promise.resolve(false),
+    // Only when Stripe is configured (no extra read otherwise): a failed payment shows a notice on every screen.
+    billingEnabled() ? getData().billing.get(session.tenantId).then((b) => b?.status ?? null).catch(() => null) : Promise.resolve(null),
   ]);
   const waiting = counts.needs_human;
 
@@ -55,6 +60,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           demoHref={supabaseMode ? "/onboarding/demo" : undefined} />
         <main id="main" className="flex-1 p-4 md:p-8"><div className="mx-auto max-w-5xl">
           {demo && <DemoBanner canDelete={session.role === "owner"} />}
+          {billingStatus === "past_due" && <BillingBanner owner={session.role === "owner"} locale={locale} />}
           {children}
         </div></main>
         <NoticeListener />

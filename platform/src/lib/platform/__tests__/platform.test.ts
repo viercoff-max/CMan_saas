@@ -233,10 +233,12 @@ describe("public site", () => {
     expect((await landingMeta()).robots).toMatchObject({ index: false, follow: false });
   });
 
-  it("pricing has no prices and no checkout: each plan leads to a sales agent", async () => {
+  it("pricing without Stripe has no prices and no checkout: Pro and Negocio lead to a sales agent, Gratis only to sign-up", async () => {
     const page = html(await PricingPage());
-    expect(page.match(/Contactar con un agente de ventas/g)).toHaveLength(3);
-    for (const id of ["free", "pro", "business"]) expect(page).toContain(`href="/contacto?plan=${id}"`);
+    expect(page.match(/Contactar con un agente de ventas/g)).toHaveLength(2);
+    for (const id of ["pro", "business"]) expect(page).toContain(`href="/contacto?plan=${id}"`);
+    expect(page).not.toContain('href="/contacto?plan=free"');
+    expect(page).not.toContain("suscribirme");
     for (const plan of ["Gratis", "Pro", "Negocio"]) expect(page).toContain(plan);
     expect(page).not.toMatch(/\$\s?\d/);
   });

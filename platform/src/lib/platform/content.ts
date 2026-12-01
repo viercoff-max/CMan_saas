@@ -290,6 +290,9 @@ export const pricing = {
     lead: "Cada plan se arma según tus canales, tu equipo y tu volumen de mensajes. Cuéntanos de tu operación y un agente de ventas te contacta con una propuesta. No se cobra nada desde este sitio.",
     salesCta: "Contactar con un agente de ventas",
     cta: "Crear cuenta",
+    // Shown instead of `lead` / `cta` on Pro when Stripe billing is on.
+    leadBilling: "Empieza gratis. Pro se paga cada mes con tarjeta, directo desde tu cuenta. Para Negocio, un agente de ventas te arma una propuesta según tus canales, tu equipo y tu volumen de mensajes.",
+    subscribeCta: "Crear cuenta y suscribirme",
     plans: [
       { id: "free", name: "Gratis", for: "Para probar con tu negocio.", items: ["Un canal (Telegram, WhatsApp, Instagram, Messenger o correo)", "Asistente con tu información", "Bandeja y simulador", "Uso de IA con un tope mensual bajo"] },
       { id: "pro", name: "Pro", for: "Para un negocio con equipo.", items: ["Todo lo de Gratis", "Más uso de IA al mes", "Varios miembros del equipo", "Tu marca en el panel"] },
@@ -304,6 +307,8 @@ export const pricing = {
     lead: "Each plan is built around your channels, your team and your message volume. Tell us about your operation and a sales agent will contact you with a proposal. Nothing is charged from this site.",
     salesCta: "Contact a sales agent",
     cta: "Create account",
+    leadBilling: "Start free. Pro is paid monthly by card, right from your account. For Business, a sales agent builds a proposal around your channels, your team and your message volume.",
+    subscribeCta: "Create account and subscribe",
     plans: [
       { id: "free", name: "Free", for: "To try it with your business.", items: ["One channel (Telegram, WhatsApp, Instagram, Messenger or e-mail)", "Assistant with your information", "Inbox and simulator", "AI usage with a low monthly cap"] },
       { id: "pro", name: "Pro", for: "For a business with a team.", items: ["Everything in Free", "More AI usage per month", "Several team members", "Your brand in the panel"] },
@@ -370,7 +375,7 @@ export const privacy: Record<Locale, LegalDoc> = {
         "Secundarias: hoy no hay. Si se agregan (por ejemplo, boletines), se pedirá tu consentimiento y podrás negarte sin perder el servicio.",
       ] },
       { h: "4. Encargados y transferencias", p: [
-        "Para operar usamos proveedores que tratan datos por cuenta nuestra: Supabase (base de datos, autenticación y archivos), Vercel (alojamiento de la aplicación), Anthropic (modelo de IA que redacta respuestas; los mensajes se envían para generar la respuesta), Telegram y Meta (WhatsApp, Instagram y Messenger) como canales por los que llegan y salen los mensajes, y Resend cuando un negocio conecta su correo de atención (recibe y envía esos correos con la cuenta de Resend del propio negocio). Si un negocio configura otro proveedor de IA (por ejemplo, OpenAI), los mensajes de ese negocio se envían a ese proveedor.",
+        "Para operar usamos proveedores que tratan datos por cuenta nuestra: Supabase (base de datos, autenticación y archivos), Vercel (alojamiento de la aplicación), Anthropic (modelo de IA que redacta respuestas; los mensajes se envían para generar la respuesta), Stripe (cobro de las suscripciones: recibe y guarda los datos de tu tarjeta y de pago; nosotros nunca los vemos ni los guardamos), Telegram y Meta (WhatsApp, Instagram y Messenger) como canales por los que llegan y salen los mensajes, y Resend cuando un negocio conecta su correo de atención (recibe y envía esos correos con la cuenta de Resend del propio negocio). Si un negocio configura otro proveedor de IA (por ejemplo, OpenAI), los mensajes de ese negocio se envían a ese proveedor.",
         "Algunos de estos proveedores pueden guardar datos fuera de México (por ejemplo, en Estados Unidos). La región de cada servicio y los contratos con cada proveedor están por confirmar.",
         "No vendemos datos personales ni los usamos para publicidad.",
       ] },
@@ -379,6 +384,7 @@ export const privacy: Record<Locale, LegalDoc> = {
         "Los avisos de traspaso a una persona se borran a los 30 días. Los registros de seguridad (intentos de inicio de sesión, límites) se borran a las 24 horas. Los correos de los clientes se guardan enmascarados en los mensajes.",
         "Los datos de cuenta se conservan mientras la cuenta exista y se eliminan cuando el negocio cierra su cuenta, salvo lo que la ley obligue a guardar.",
         "Las solicitudes del formulario de contacto con ventas se borran automáticamente a los 12 meses, o antes si lo pides.",
+        "Datos fiscales para facturar (RFC, razón social, régimen fiscal, código postal, uso del CFDI y correo): son opcionales, los capturas tú en «Plan y uso» y los usamos solo para emitir tus facturas. Puedes borrarlos cuando quieras y se borran con tu negocio; la ley puede obligarnos a conservar las facturas ya emitidas y su información fiscal por el plazo legal. Los identificadores de eventos de pago de Stripe (sin datos personales) se borran a los 90 días.",
       ] },
       { h: "6. Tus derechos (ARCO) y revocación", p: [
         "Puedes pedir acceso, rectificación, cancelación u oposición al tratamiento de tus datos, revocar tu consentimiento o limitar su uso escribiendo a {contact}, con tu nombre, un medio para responderte y qué pides. Si eres cliente de un negocio, también puedes pedírselo directamente al negocio. Responderemos en los plazos que marca la ley.",
@@ -408,7 +414,7 @@ export const privacy: Record<Locale, LegalDoc> = {
         "Secondary: none today. If any are added (for example, newsletters), we will ask for your consent and you can refuse without losing the service.",
       ] },
       { h: "4. Processors and transfers", p: [
-        "To operate we use providers that process data on our behalf: Supabase (database, authentication and files), Vercel (application hosting), Anthropic (AI model that drafts replies; messages are sent to generate the reply), Telegram and Meta (WhatsApp, Instagram and Messenger) as the channels messages arrive and leave through, and Resend when a business connects its support e-mail (it receives and sends those e-mails with the business's own Resend account). If a business configures another AI provider (for example, OpenAI), that business's messages are sent to that provider.",
+        "To operate we use providers that process data on our behalf: Supabase (database, authentication and files), Vercel (application hosting), Anthropic (AI model that drafts replies; messages are sent to generate the reply), Stripe (subscription billing: it receives and stores your card and payment details; we never see or store them), Telegram and Meta (WhatsApp, Instagram and Messenger) as the channels messages arrive and leave through, and Resend when a business connects its support e-mail (it receives and sends those e-mails with the business's own Resend account). If a business configures another AI provider (for example, OpenAI), that business's messages are sent to that provider.",
         "Some of these providers may store data outside Mexico (for example, in the United States). Each service's region and the contracts with each provider are still to be confirmed.",
         "We do not sell personal data or use it for advertising.",
       ] },
@@ -417,6 +423,7 @@ export const privacy: Record<Locale, LegalDoc> = {
         "Handoff notices are deleted after 30 days. Security records (sign-in attempts, limits) are deleted after 24 hours. Customer e-mails are stored masked in messages.",
         "Account data is kept while the account exists and deleted when the business closes its account, except what the law requires us to keep.",
         "Requests sent through the contact-sales form are deleted automatically after 12 months, or sooner if you ask.",
+        "Tax details for invoicing (RFC, legal name, tax regime, postal code, CFDI use and e-mail): optional, entered by you in \"Plan and usage\" and used only to issue your invoices. You can delete them at any time and they are deleted with your business; the law may require us to keep issued invoices and their tax information for the legal period. Stripe payment-event identifiers (no personal data) are deleted after 90 days.",
       ] },
       { h: "6. Your rights (ARCO) and withdrawal", p: [
         "You can ask for access, rectification, cancellation or objection to the processing of your data, withdraw your consent or limit its use by writing to {contact} with your name, a way to reply to you and what you are asking for. If you are a customer of a business, you can also ask the business directly. We will reply within the legal deadlines.",
@@ -448,11 +455,17 @@ export const terms: Record<Locale, LegalDoc> = {
       ] },
       { h: "4. Uso aceptable", p: ["No se permite usar el servicio para spam, fraude, contenido ilegal, suplantar a otros, ni para intentar acceder a datos de otros negocios o alterar la plataforma."] },
       { h: "5. Límites de la IA", p: ["El asistente puede equivocarse. Está diseñado para contestar solo con tu información y pasar a una persona cuando no sabe o cuando el tema es delicado, pero debes revisar su configuración y atender las conversaciones que se te pasan."] },
-      { h: "6. Planes y precios", p: ["Cada plan se cotiza con un agente de ventas. No se cobra nada hoy. Antes de cualquier cobro se te enviará una propuesta y se pedirá tu aceptación. Cada plan tiene un tope mensual de uso de IA; al llegar al tope, el asistente puede dejar de contestar hasta el siguiente mes."] },
-      { h: "7. Disponibilidad", p: ["El servicio está en una etapa temprana y puede tener interrupciones o cambios. Por ahora no ofrecemos un nivel de servicio garantizado."] },
-      { h: "8. Datos y fin del servicio", p: ["Tratamos los datos según el aviso de privacidad. Si cierras tu cuenta, eliminaremos los datos de tu negocio en un plazo razonable, salvo lo que la ley obligue a conservar."] },
-      { h: "9. Responsabilidad", p: ["Los límites de responsabilidad, la ley aplicable y los tribunales competentes están por definir con asesoría legal."] },
-      { h: "10. Cambios", p: ["Avisaremos los cambios importantes con anticipación. Versión: borrador sin fecha de vigencia. Contacto: {contact}."] },
+      { h: "6. Planes y precios", p: ["El plan Gratis no tiene costo. El plan Pro tiene un precio mensual fijo que se muestra, con y sin impuestos según corresponda, antes de pagar. El plan Negocio se cotiza con un agente de ventas: se te envía una propuesta con su precio mensual y solo se cobra si la aceptas. Cada plan tiene un tope mensual de uso de IA; al llegar al tope, el asistente puede dejar de contestar hasta el siguiente mes."] },
+      { h: "7. Suscripción y pagos (borrador para revisión legal)", p: [
+        "Los planes de pago son suscripciones mensuales que se renuevan automáticamente cada mes en pesos mexicanos (MXN) hasta que las canceles. El precio incluye IVA salvo que se indique lo contrario antes de pagar. Los pagos los procesa Stripe, que recibe y guarda los datos de tu tarjeta: nosotros no los vemos ni los guardamos.",
+        "Puedes cancelar en cualquier momento desde «Plan y uso», en «Administrar pago y facturas». La cancelación aplica al final del periodo ya pagado y conservas el plan hasta entonces. No hay reembolsos parciales por el periodo no usado, salvo lo que la ley exija.",
+        "Si cambiamos el precio de tu plan, te avisaremos con al menos 30 días de anticipación y podrás cancelar antes de que aplique. Si un pago falla, Stripe lo reintentará; si no se logra cobrar, tu negocio pasa al plan Gratis (con su tope de IA) y no borramos tus datos.",
+        "Si necesitas factura (CFDI), captura tus datos fiscales en «Plan y uso»; la emitimos a solicitud con esos datos. Stripe también te envía un recibo por correo en cada pago.",
+      ] },
+      { h: "8. Disponibilidad", p: ["El servicio está en una etapa temprana y puede tener interrupciones o cambios. Por ahora no ofrecemos un nivel de servicio garantizado."] },
+      { h: "9. Datos y fin del servicio", p: ["Tratamos los datos según el aviso de privacidad. Si cierras tu cuenta, eliminaremos los datos de tu negocio en un plazo razonable, salvo lo que la ley obligue a conservar."] },
+      { h: "10. Responsabilidad", p: ["Los límites de responsabilidad, la ley aplicable y los tribunales competentes están por definir con asesoría legal."] },
+      { h: "11. Cambios", p: ["Avisaremos los cambios importantes con anticipación. Versión: borrador sin fecha de vigencia. Contacto: {contact}."] },
     ],
   },
   en: {
@@ -468,11 +481,17 @@ export const terms: Record<Locale, LegalDoc> = {
       ] },
       { h: "4. Acceptable use", p: ["You may not use the service for spam, fraud, illegal content, impersonation, or to try to access other businesses' data or tamper with the platform."] },
       { h: "5. AI limits", p: ["The assistant can be wrong. It is designed to answer only from your information and to hand over to a person when it does not know or the topic is sensitive, but you must review its setup and handle the conversations handed to you."] },
-      { h: "6. Plans and prices", p: ["Each plan is quoted by a sales agent. Nothing is charged today. Before any charge you will receive a proposal and your acceptance will be requested. Each plan has a monthly AI usage cap; at the cap the assistant may stop answering until the next month."] },
-      { h: "7. Availability", p: ["The service is at an early stage and may have interruptions or changes. For now we do not offer a guaranteed service level."] },
-      { h: "8. Data and end of service", p: ["We process data according to the privacy notice. If you close your account, we will delete your business's data within a reasonable time, except what the law requires us to keep."] },
-      { h: "9. Liability", p: ["Liability limits, governing law and competent courts are to be defined with legal advice."] },
-      { h: "10. Changes", p: ["We will announce important changes in advance. Version: draft with no effective date. Contact: {contact}."] },
+      { h: "6. Plans and prices", p: ["The Free plan costs nothing. The Pro plan has a fixed monthly price that is shown, with or without taxes as applicable, before you pay. The Business plan is quoted by a sales agent: you receive a proposal with its monthly price and are charged only if you accept it. Each plan has a monthly AI usage cap; at the cap the assistant may stop answering until the next month."] },
+      { h: "7. Subscription and payments (draft for legal review)", p: [
+        "Paid plans are monthly subscriptions that renew automatically every month in Mexican pesos (MXN) until you cancel. The price includes VAT unless stated otherwise before you pay. Payments are processed by Stripe, which receives and stores your card details: we neither see nor store them.",
+        "You can cancel at any time from \"Plan and usage\", under \"Manage payment and invoices\". Cancellation takes effect at the end of the period already paid and you keep the plan until then. There are no partial refunds for the unused period, except what the law requires.",
+        "If we change the price of your plan, we will tell you at least 30 days in advance and you can cancel before it applies. If a payment fails, Stripe will retry it; if it cannot be collected, your business moves to the Free plan (with its AI cap) and we do not delete your data.",
+        "If you need an invoice (CFDI), enter your tax details in \"Plan and usage\"; we issue it on request with those details. Stripe also e-mails you a receipt for every payment.",
+      ] },
+      { h: "8. Availability", p: ["The service is at an early stage and may have interruptions or changes. For now we do not offer a guaranteed service level."] },
+      { h: "9. Data and end of service", p: ["We process data according to the privacy notice. If you close your account, we will delete your business's data within a reasonable time, except what the law requires us to keep."] },
+      { h: "10. Liability", p: ["Liability limits, governing law and competent courts are to be defined with legal advice."] },
+      { h: "11. Changes", p: ["We will announce important changes in advance. Version: draft with no effective date. Contact: {contact}."] },
     ],
   },
 };
