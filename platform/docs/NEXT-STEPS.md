@@ -135,3 +135,12 @@ Menú → «Notificaciones» (todas las personas del equipo):
   **Ventas** (/platform/sales): marcar contactada / cerrar / borrar. Se borran solas a los 365 días
   (`SALES_LEAD_RETENTION_DAYS`). Hoy no llega correo de aviso: revisa la pestaña Ventas.
 - Requiere la migración `20261129120000_email_channel_sales_leads.sql` en Supabase ANTES de publicar el código.
+
+## Próximos cambios (acordados el 2026-11-30, en pausa)
+1. **Prueba real de Instagram, Messenger y correo** con cuentas de prueba propias (hoy solo probados con simulaciones).
+   El correo necesita una cuenta de Resend con dominio verificado.
+2. **Resend como SMTP de Supabase** para los correos de confirmación y recuperación (hoy salen por el correo de Supabase,
+   con límite bajo por hora). "Confirm email" ya está activado.
+3. **Aviso por correo de cada solicitud de ventas** nueva (/contacto); hoy solo se ven en /platform/sales.
+4. **Datos legales y revisión:** completar razón social, domicilio y correo de privacidad en `src/lib/platform/brand.ts`
+   y pasar privacidad y términos por un abogado.
