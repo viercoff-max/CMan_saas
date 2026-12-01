@@ -25,7 +25,7 @@ export const dynamic = "force-dynamic";
 const STATUS_TONE: Record<SubscriptionStatus, "good" | "warn" | "bad" | "info" | "neutral"> = {
   active: "good", trialing: "info", past_due: "warn", canceled: "neutral", unpaid: "bad", incomplete: "warn", incomplete_expired: "bad", paused: "neutral",
 };
-const ERRORS = ["not_configured", "forbidden", "no_offer", "no_customer", "failed"];
+const ERRORS = ["not_configured", "forbidden", "no_offer", "no_customer", "demo", "test_mode", "failed"];
 
 type SP = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
@@ -37,7 +37,7 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
   const pc = pricing[locale];
   const now = new Date();
   const sp: SP = (await searchParams) ?? {};
-  const [u, members, view] = await Promise.all([loadUsageSummary(s.tenantId, now), getData().members.list(s.tenantId), loadBillingView(s.tenantId, s.role)]);
+  const [u, members, view] = await Promise.all([loadUsageSummary(s.tenantId, now), getData().members.list(s.tenantId), loadBillingView(s.tenantId, s.role, s.userId)]);
   const renews = fmtDate(u.renewsAt, locale);
   const num = (v: number) => fmtNum(v, locale);
   const aiText = u.ai.noCap ? t("ai.none") : t("ai.value", { p: u.ai.percent });
@@ -46,6 +46,9 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
   const sub = view.billing;
   const live = hasLiveSubscription(sub?.status);
   const checkout = one(sp.checkout);
+  // Just back from a successful payment: the webhook has not necessarily landed yet. Do not offer to pay again.
+  const confirming = view.enabled && checkout === "success" && !live;
+  const canPay = view.enabled && view.canPay && !confirming;
   const error = one(sp.billing_error);
   const note = "mb-4 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink";
 
@@ -53,6 +56,7 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
     <>
       <PageHeader title={t("title")} subtitle={t("subtitle")} />
       {!view.enabled && <p className={note} role="note">💳 {t("notice")}</p>}
+      {view.enabled && view.testMode && <p className={note} role="note" data-testid="test-mode">{t("testmode")}</p>}
       {view.enabled && checkout === "success" && <p className={note} role="status" data-testid="checkout-success">{t("checkout.success")}</p>}
       {view.enabled && checkout === "canceled" && <p className={note} role="status" data-testid="checkout-canceled">{t("checkout.canceled")}</p>}
       {view.enabled && ERRORS.includes(error) && <p className="mb-4 rounded-xl border border-danger/40 bg-surface px-4 py-3 text-sm text-danger" role="alert" data-testid="billing-error">{t(`err.${error}`)}</p>}
@@ -109,10 +113,10 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
             </p>
             {sub.currentPeriodEnd && live && (
               <p className="mt-1 text-sm text-muted">
-                {sub.cancelAtPeriodEnd ? t("sub.cancels", { date: fmtDay(sub.currentPeriodEnd, locale) }) : t("sub.renews", { date: fmtDay(sub.currentPeriodEnd, locale) })}
+                {sub.cancelAtPeriodEnd && (sub.cancelAt ?? sub.currentPeriodEnd) ? t("sub.cancels", { date: fmtDay((sub.cancelAt ?? sub.currentPeriodEnd)!, locale) }) : t("sub.renews", { date: fmtDay(sub.currentPeriodEnd, locale) })}
               </p>
             )}
-            {sub.stripeCustomerId && (
+            {sub.stripeCustomerId && view.canPay && (
               owner ? (
                 <form action={portalAction} className="mt-4">
                   <Button type="submit" variant="secondary">{t("sub.manage")}</Button>
@@ -145,19 +149,21 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
                 <div className="mt-4 rounded-xl border border-brand/40 bg-canvas p-3" data-testid="offer">
                   <p className="text-sm font-semibold text-ink">{t("biz.offerTitle")}</p>
                   <p className="mt-1 text-sm text-ink">{t("biz.offerBody", { amount: formatMoney(view.offer.amount, view.offer.currency, locale) })}</p>
-                  {owner ? (
-                    <form action={subscribeAction} className="mt-3">
-                      <input type="hidden" name="plan" value="business" />
-                      <Button type="submit">{t("biz.accept")}</Button>
-                      <p className="mt-2 text-xs text-muted">{t("biz.offerNote")}</p>
-                    </form>
-                  ) : <p className="mt-2 text-xs text-muted">{t("biz.askOwner")}</p>}
+                  {!owner ? <p className="mt-2 text-xs text-muted">{t("biz.askOwner")}</p>
+                    : confirming ? <p className="mt-2 text-xs text-muted">{t("checkout.confirming")}</p>
+                    : canPay ? (
+                      <form action={subscribeAction} className="mt-3">
+                        <input type="hidden" name="plan" value="business" />
+                        <Button type="submit">{t("biz.accept")}</Button>
+                        <p className="mt-2 text-xs text-muted">{t("biz.offerNote")}</p>
+                      </form>
+                    ) : <p className="mt-2 text-xs text-muted">{t("pro.noPrice")}</p>}
                 </div>
               )}
               <div className="mt-5">
                 {mine
                   ? <p className="rounded-full border border-line px-4 py-2 text-center text-sm text-muted">{t("plan.current")}</p>
-                  : <PlanAction id={p.id} salesCta={pc.salesCta} enabled={view.enabled} live={live} showProPrice={showProPrice} showOffer={showOffer} owner={owner} t={t} />}
+                  : <PlanAction id={p.id} salesCta={pc.salesCta} enabled={view.enabled} live={live} showProPrice={showProPrice} showOffer={showOffer} owner={owner} canPay={canPay} confirming={confirming} t={t} />}
               </div>
             </li>
           );
@@ -188,14 +194,15 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
 }
 
 /** The button under a plan you are NOT on. Free never has one; Pro / Negocio go to sales unless Stripe offers a way to pay. */
-function PlanAction({ id, salesCta, enabled, live, showProPrice, showOffer, owner, t }: {
-  id: string; salesCta: string; enabled: boolean; live: boolean; showProPrice: boolean; showOffer: boolean; owner: boolean; t: (k: string) => string;
+function PlanAction({ id, salesCta, enabled, live, showProPrice, showOffer, owner, canPay, confirming, t }: {
+  id: string; salesCta: string; enabled: boolean; live: boolean; showProPrice: boolean; showOffer: boolean; owner: boolean; canPay: boolean; confirming: boolean; t: (k: string) => string;
 }) {
   if (id === "free") return null;
   if (!enabled) return <LinkButton href={`/contacto?plan=${id}`}>{salesCta}</LinkButton>;
   if (id === "pro") {
     if (live) return null; // changes of an active subscription go through the Stripe portal
-    if (!showProPrice) return <LinkButton href="/contacto?plan=pro">{salesCta}</LinkButton>;
+    if (!showProPrice || (!canPay && !confirming)) return <LinkButton href="/contacto?plan=pro">{salesCta}</LinkButton>;
+    if (confirming) return <p className="rounded-xl border border-line px-4 py-2 text-center text-sm text-muted" data-testid="confirming">{t("checkout.confirming")}</p>;
     return owner ? (
       <form action={subscribeAction}>
         <input type="hidden" name="plan" value="pro" />

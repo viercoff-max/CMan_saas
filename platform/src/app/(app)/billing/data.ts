@@ -1,7 +1,9 @@
 // Server-side loader for "Plan y uso" and the dashboard AI KPI. Every read is scoped to the ACTIVE tenant.
 import { getData } from "@/lib/data";
 import { hasRole } from "@/lib/auth/roles";
-import { billingEnabled, getProPrice, type ProPrice } from "@/lib/billing/stripe";
+import { billingVisibleTo } from "@/lib/billing/access";
+import { enforcePastDueGrace } from "@/lib/billing/webhook";
+import { getProPrice, publicBaseUrl, stripeMode, type ProPrice } from "@/lib/billing/stripe";
 import type { BillingOffer, TaxInfo, TenantBilling, TenantPlan } from "@/lib/data/types";
 import { countConversationsThisMonth, renewalDate, usageMeter, type UsageMeter } from "./usage";
 
@@ -41,22 +43,29 @@ export interface BillingView {
   offer: BillingOffer | null;
   /** Fiscal data (owner / admin only). */
   tax: TaxInfo | null;
+  /** PUBLIC_URL is set, so Checkout / Portal can be started. */
+  canPay: boolean;
+  /** Test keys: only platform admins (or STRIPE_TEST_OPEN=1) get here. */
+  testMode: boolean;
 }
-export const NO_BILLING: BillingView = { enabled: false, proPrice: null, billing: null, offer: null, tax: null };
+export const NO_BILLING: BillingView = { enabled: false, proPrice: null, billing: null, offer: null, tax: null, canPay: false, testMode: false };
 
 /** A read that must not take the page down (migration not applied yet, Stripe unreachable): null instead. */
 async function safe<T>(fn: () => Promise<T>): Promise<T | null> {
   try { return await fn(); } catch { return null; }
 }
 
-export async function loadBillingView(tenantId: string, role: string): Promise<BillingView> {
-  if (!billingEnabled()) return NO_BILLING;
+/** `userId`: who is looking. With TEST keys only platform admins (or STRIPE_TEST_OPEN=1) see the payment screens. */
+export async function loadBillingView(tenantId: string, role: string, userId: string): Promise<BillingView> {
+  if (!(await billingVisibleTo(userId))) return NO_BILLING;
   const data = getData();
+  await safe(() => enforcePastDueGrace(tenantId)); // a past_due subscription past its grace period loses the paid plan
   const [proPrice, billing, offer, tax] = await Promise.all([
     getProPrice(),
     safe(() => data.billing.get(tenantId)),
     safe(() => data.billing.openOffer(tenantId)),
     hasRole(role, "admin") ? safe(() => data.billing.getTaxInfo(tenantId)) : Promise.resolve(null),
   ]);
-  return { enabled: true, proPrice, billing, offer, tax };
+  // Payments need PUBLIC_URL (return pages): without it the buttons are not offered.
+  return { enabled: true, proPrice, billing, offer, tax, canPay: publicBaseUrl() !== "", testMode: stripeMode() === "test" };
 }

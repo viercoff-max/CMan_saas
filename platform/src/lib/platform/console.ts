@@ -4,7 +4,7 @@
 // names or contact data of a business's customers. Every write leaves an audit row (codes only, no free text).
 import { getData } from "../data";
 import { cancelBusinessOffer, createBusinessOffer, pesosToCents } from "../billing/offers";
-import { billingEnabled, businessProductId, stripeMode } from "../billing/stripe";
+import { billingConfig, billingEnabled, businessProductId, stripeMode } from "../billing/stripe";
 import { DataValidationError } from "../data/errors";
 import {
   AUDIT_GLOBAL_TENANT, LEGAL_HOLD_LIFT_REASONS, type BillingOffer, type LeadStatus, type LegalHoldRow, type Member, type ModelPrice, type PlatformAdminRow,
@@ -58,7 +58,7 @@ export function matchesFilter(t: TenantRow, f: TenantFilter, now: Date): boolean
     case "demo": return t.demo;
     case "inactive": return t.status === "active" && isInactive(t, now);
     case "near_cap": return t.aiPct >= NEAR_CAP_PCT;
-    case "paying": return t.sub?.status === "active" || t.sub?.status === "trialing";
+    case "paying": return isPaying(t.sub?.status);
     case "past_due": return t.sub?.status === "past_due";
     default: return t.status !== "deleted";
   }
@@ -96,15 +96,17 @@ export function buildAlerts(rows: TenantRow[], stats: Pick<PlatformStats, "chann
 
 /** Console billing numbers. Amounts are centavos; only MXN subscriptions are added up (others are counted apart). */
 export interface BillingSummary { mrr: number; paying: number; pastDue: number; otherCurrency: number }
+/** "Pagando" = active or trialing: the ONE definition behind the filter, the tile and the badge. */
+export const isPaying = (status: SubscriptionStatus | null | undefined): boolean => status === "active" || status === "trialing";
 /**
- * MRR = the monthly amount of subscriptions that are `active` (a `past_due` one is listed apart as "pago pendiente" and a
- * `trialing` one has not paid yet). Pure: tested without a database.
+ * Paying = `isPaying` (active + trialing); MRR adds the monthly amount of those. A `past_due` subscription is counted apart as
+ * "pago pendiente". Pure: tested without a database.
  */
 export function summarizeBilling(subs: { status: SubscriptionStatus | null; amount: number | null; currency: string | null }[]): BillingSummary {
   const out: BillingSummary = { mrr: 0, paying: 0, pastDue: 0, otherCurrency: 0 };
   for (const x of subs) {
     if (x.status === "past_due") out.pastDue++;
-    if (x.status !== "active") continue;
+    if (!isPaying(x.status)) continue;
     out.paying++;
     if ((x.currency ?? "mxn") === "mxn") out.mrr += Math.max(0, x.amount ?? 0);
     else out.otherCurrency++;
@@ -211,6 +213,8 @@ export async function loadOverview(sp: Record<string, string | string[] | undefi
 export interface TenantsView {
   admin: PlatformAdmin; filter: TenantFilter; plan: PlanFilter; q: string; page: number; pages: number; total: number;
   items: TenantRow[]; counts: Record<TenantFilter, number>; planCounts: Record<PlanFilter, number>; period: string;
+  /** Stripe is configured: only then the payment filters exist. */
+  billing: boolean;
 }
 export const TENANTS_PAGE = 25;
 
@@ -231,7 +235,7 @@ export async function loadTenants(sp: Record<string, string | string[] | undefin
   const pages = Math.max(1, Math.ceil(matched.length / TENANTS_PAGE));
   const page = Math.min(pageN, pages);
   return {
-    admin, filter, plan, q, page, pages, total: matched.length, period, planCounts,
+    admin, filter, plan, q, page, pages, total: matched.length, period, planCounts, billing: billingEnabled(),
     items: matched.slice((page - 1) * TENANTS_PAGE, page * TENANTS_PAGE), counts: filterCounts(searched.filter(byPlan), now),
   };
 }
@@ -244,6 +248,11 @@ export interface TenantDetailView {
   ai: AiView | null;
   /** Subscription, quote and fiscal data of this business. null while Stripe is not configured. */
   billing: TenantBillingView | null;
+  /**
+   * A live Stripe subscription row controls the plan, whether or not Stripe is configured right now (the same rule the
+   * action applies). Fails CLOSED: if the row cannot be read the plan is shown as locked.
+   */
+  planLocked: boolean;
 }
 export interface TenantBillingView {
   subscription: TenantBilling | null; offer: BillingOffer | null;
@@ -251,10 +260,10 @@ export interface TenantBillingView {
   tax: TaxInfo | null;
   /** Link to the customer in Stripe's dashboard, or null when there is no customer yet. */
   stripeUrl: string | null;
-  /** A live subscription controls the plan: the manual plan change is blocked. */
-  planLocked: boolean;
   /** STRIPE_BUSINESS_PRODUCT_ID is set, so a quote can be created. */
   canQuote: boolean;
+  /** The business already has a live Pro subscription: a quote cannot just be accepted, the price must be swapped in Stripe. */
+  liveOnPro: boolean;
 }
 
 /** null = no such tenant (the page shows a 404). */
@@ -266,7 +275,7 @@ export async function loadTenantDetail(tenantId: string, now = new Date()): Prom
   const { rows } = await allTenantRows(now);
   const tenant = rows.find((r) => r.id === base.id);
   if (!tenant) return null;
-  const billing = await loadTenantBilling(tenant.id);
+  const [billing, planLocked] = await Promise.all([loadTenantBilling(tenant.id), isPlanLocked(tenant.id)]);
   const [stats, members, holds, log, ai] = await Promise.all([
     data.platform.stats({ now, days: 14, tenantId: tenant.id }),
     data.members.list(tenant.id).catch(() => [] as Member[]),
@@ -275,7 +284,7 @@ export async function loadTenantDetail(tenantId: string, now = new Date()): Prom
     loadAi(now, 1, tenant.id),
   ]);
   return {
-    admin, tenant, stats, holds, log, ai, billing,
+    admin, tenant, stats, holds, log, ai, billing, planLocked,
     // The owner's contact is the platform's own customer record (not an end customer's data).
     members: members.map((m) => ({ role: m.role, name: m.name, email: m.role === "owner" ? m.email : "" })),
     channels: stats.channels.map(({ channel, status }) => ({ channel, status })),
@@ -297,8 +306,13 @@ async function loadTenantBilling(tenantId: string): Promise<TenantBillingView | 
   ]);
   return {
     subscription, offer, tax, stripeUrl: stripeCustomerUrl(subscription?.stripeCustomerId ?? null, stripeMode()),
-    planLocked: hasLiveSubscription(subscription?.status), canQuote: businessProductId() !== "",
+    canQuote: businessProductId() !== "", liveOnPro: hasLiveSubscription(subscription?.status) && subscription?.plan === "pro",
   };
+}
+
+/** true = a live subscription row exists, or it could not be read (fail closed). */
+async function isPlanLocked(tenantId: string): Promise<boolean> {
+  try { return hasLiveSubscription((await getData().billing.get(tenantId))?.status); } catch { return true; }
 }
 
 export interface ComplianceView {
@@ -339,7 +353,7 @@ export async function loadAuditLog(now = new Date()): Promise<AuditView> {
 // ---------------------------------------------------------------- settings (read-only)
 
 export type SettingState = "ok" | "missing" | "warn";
-export const INTEGRATION_KEYS = ["ai", "meta", "instagram", "shopify", "stripe", "publicUrl", "unsigned", "email"] as const;
+export const INTEGRATION_KEYS = ["ai", "meta", "instagram", "shopify", "stripe", "stripeBusiness", "publicUrl", "unsigned", "email"] as const;
 export interface IntegrationStatus { key: (typeof INTEGRATION_KEYS)[number]; state: SettingState }
 
 /** Whether each integration is configured. Booleans only: never a value, a prefix or a length of any secret. */
@@ -351,8 +365,10 @@ export function integrationStatus(env: Record<string, string | undefined> = proc
     { key: "meta", state: set("META_APP_SECRET") && set("META_VERIFY_TOKEN") ? "ok" : "missing" },
     { key: "instagram", state: set("META_IG_APP_SECRET") ? "ok" : "missing" },
     { key: "shopify", state: set("SHOPIFY_API_KEY") && set("SHOPIFY_API_SECRET") ? "ok" : "missing" },
-    // Off = "missing" (billing is optional). A key without the webhook secret or the Pro price is a half setup: "warn".
-    { key: "stripe", state: !set("STRIPE_SECRET_KEY") ? "missing" : set("STRIPE_WEBHOOK_SECRET") && set("STRIPE_PRO_PRICE_ID") ? "ok" : "warn" },
+    // Off = "missing" (billing is optional). A key without the webhook secret, the Pro price or an https PUBLIC_URL is a half setup.
+    { key: "stripe", state: !set("STRIPE_SECRET_KEY") ? "missing" : billingConfig(env).missing.length === 0 ? "ok" : "warn" },
+    // Negocio quotes need the Negocio product. Only a problem once Stripe is on.
+    { key: "stripeBusiness", state: !set("STRIPE_SECRET_KEY") ? "missing" : set("STRIPE_BUSINESS_PRODUCT_ID") ? "ok" : "warn" },
     { key: "publicUrl", state: url.startsWith("https://") ? "ok" : url ? "warn" : "missing" },
     { key: "unsigned", state: set("ALLOW_UNSIGNED_WEBHOOKS") ? "warn" : "ok" },
     // The platform's own sender (Resend SMTP) is not built yet: sign-up mail goes through Supabase's default sender.
@@ -394,7 +410,7 @@ export async function loadSettings(now = new Date(), env: Record<string, string 
 
 export const SUSPEND_REASONS = ["payment", "abuse", "customer_request", "other"] as const;
 export const CHANGE_REASONS = ["upgrade", "downgrade", "courtesy", "season", "support", "other"] as const;
-export type ActionResult = { ok: true; tenant?: TenantInfo } | { ok: false; error: "not_found" | "invalid" | "confirm" | "rate_limited" | "legal_hold" | "not_demo" | "failed" | "stripe_controlled" | "not_configured" | "exists" };
+export type ActionResult = { ok: true; tenant?: TenantInfo } | { ok: false; error: "not_found" | "invalid" | "confirm" | "rate_limited" | "legal_hold" | "not_demo" | "failed" | "stripe_controlled" | "not_configured" | "exists" | "has_subscription" };
 
 const ACTIONS_PER_HOUR = 60;
 async function guard(): Promise<PlatformAdmin | null> {
@@ -439,8 +455,9 @@ export async function changePlan(tenantId: string, plan: string, reason: string)
   const before = await getData().tenants.get(tenantId).catch(() => null);
   if (!before) return { ok: false, error: "not_found" };
   // A live Stripe subscription controls the plan (the webhook sets it): "Este plan lo controla Stripe".
+  // The rule does not depend on Stripe being configured right now, and it fails CLOSED if the row cannot be read.
   let sub: TenantBilling | null = null;
-  try { sub = await getData().billing.get(before.id); } catch { sub = null; }
+  try { sub = await getData().billing.get(before.id); } catch { return { ok: false, error: "failed" }; }
   if (hasLiveSubscription(sub?.status)) return { ok: false, error: "stripe_controlled" };
   return update(before.id, { plan: plan as TenantPlan }, admin, "platform.tenant.plan", `${before.plan}>${plan} ${reason}`);
 }

@@ -8,8 +8,9 @@ import { z } from "zod";
 import { requireRole } from "@/lib/auth";
 import { getLocale } from "@/lib/i18n";
 import { auditEvent } from "@/lib/audit-events";
-import { appBaseUrl } from "@/lib/auth/base-url";
+import { billingVisibleTo } from "@/lib/billing/access";
 import { openPortal, startCheckout, type BillingActor } from "@/lib/billing/flows";
+import { publicBaseUrl } from "@/lib/billing/stripe";
 import { getData } from "@/lib/data";
 import { DataValidationError } from "@/lib/data/errors";
 import type { Session } from "@/lib/auth/session";
@@ -22,7 +23,7 @@ async function actor(s: Session): Promise<BillingActor> {
 export async function subscribeAction(form: FormData): Promise<void> {
   const s = await requireRole("owner");
   const plan = form.get("plan") === "business" ? "business" : "pro";
-  const r = await startCheckout(await actor(s), plan, await appBaseUrl());
+  const r = await startCheckout(await actor(s), plan, publicBaseUrl()); // PUBLIC_URL only: never the Host header
   if (r.ok) redirect(r.url);
   redirect(`/billing?billing_error=${r.error}`);
 }
@@ -30,7 +31,7 @@ export async function subscribeAction(form: FormData): Promise<void> {
 /** Opens the Stripe Customer Portal (change card, receipts, cancel). */
 export async function portalAction(): Promise<void> {
   const s = await requireRole("owner");
-  const r = await openPortal(await actor(s), await appBaseUrl());
+  const r = await openPortal(await actor(s), publicBaseUrl());
   if (r.ok) redirect(r.url);
   redirect(`/billing?billing_error=${r.error}`);
 }
@@ -45,6 +46,7 @@ const Tax = z.object({
 
 export async function saveTaxInfoAction(_prev: TaxState, form: FormData): Promise<TaxState> {
   const s = await requireRole("admin");
+  if (!(await billingVisibleTo(s.userId))) return { status: "failed" }; // billing off (or test mode closed): there is nothing to invoice
   const str = (k: string) => String(form.get(k) ?? "");
   const p = Tax.safeParse({ rfc: str("rfc"), legalName: str("legalName"), taxRegime: str("taxRegime"), postalCode: str("postalCode"), cfdiUse: str("cfdiUse"), email: str("email") });
   if (!p.success) return { status: "invalid" };
@@ -62,13 +64,15 @@ export async function saveTaxInfoAction(_prev: TaxState, form: FormData): Promis
 
 export async function deleteTaxInfoAction(): Promise<TaxState> {
   const s = await requireRole("admin");
+  if (!(await billingVisibleTo(s.userId))) return { status: "failed" };
+  let deleted = false;
   try {
-    await getData().billing.deleteTaxInfo(s.tenantId);
+    deleted = await getData().billing.deleteTaxInfo(s.tenantId);
   } catch {
     console.error("[billing] fiscal data not deleted");
     return { status: "failed" };
   }
-  await auditEvent(s.tenantId, s.userId, "billing.tax_info_deleted", "");
+  if (deleted) await auditEvent(s.tenantId, s.userId, "billing.tax_info_deleted", ""); // only when something was deleted
   revalidatePath("/billing");
   return { status: "deleted" };
 }

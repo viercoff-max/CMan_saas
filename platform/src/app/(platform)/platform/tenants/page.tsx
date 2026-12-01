@@ -69,7 +69,7 @@ export default async function PlatformTenantsPage({ searchParams }: { searchPara
             {v.q && <Link href={href("", v.filter, v.plan)} className="inline-flex min-h-11 items-center px-2 text-sm text-muted underline underline-offset-2 hover:text-ink">{t("tn.clear")}</Link>}
           </form>
           <nav aria-label={t("tn.filtersLabel")} className="flex flex-wrap gap-2">
-            {TENANT_FILTERS.map((f) => (
+            {TENANT_FILTERS.filter((f) => v.billing || (f !== "paying" && f !== "past_due")).map((f) => (
               <Link key={f} href={href(v.q, f, v.plan)} aria-current={v.filter === f ? "page" : undefined}
                 className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm font-medium ${v.filter === f ? "border-ink bg-ink text-white" : "border-line bg-surface text-ink hover:bg-canvas"}`}>
                 {t(`f.${f}`)} <span className={`text-xs ${v.filter === f ? "text-white/80" : "text-muted"}`}>{v.counts[f]}</span>

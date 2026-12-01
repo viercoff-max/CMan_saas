@@ -50,7 +50,7 @@ export async function createDemoBusinessAction(_prev: DemoState, form: FormData)
   redirect("/dashboard");
 }
 
-export type DeleteDemoState = { error?: "auth" | "owner" | "not_demo" | "legal_hold" | "failed" };
+export type DeleteDemoState = { error?: "auth" | "owner" | "not_demo" | "legal_hold" | "has_subscription" | "failed" };
 
 export async function deleteDemoBusinessAction(_prev: DeleteDemoState, _form: FormData): Promise<DeleteDemoState> {
   void _form;

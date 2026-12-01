@@ -54,7 +54,7 @@ export default async function PlatformTenantPage({ params }: { params: Promise<{
           </div>
         </div>
         <TenantActions tenantId={x.id} name={x.name} slug={x.slug} status={x.status} plan={x.plan} cap={x.aiMonthlyTokenCap} aiPct={x.aiPct} demo={x.demo}
-          suspendReasons={SUSPEND_REASONS} changeReasons={CHANGE_REASONS} planLocked={v.billing?.planLocked} />
+          suspendReasons={SUSPEND_REASONS} changeReasons={CHANGE_REASONS} planLocked={v.planLocked} />
       </div>
 
       {x.status === "suspended" && <p role="status" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">{t("td.suspended")}</p>}
@@ -104,7 +104,7 @@ export default async function PlatformTenantPage({ params }: { params: Promise<{
                 {sub.amount != null && sub.currency && <><dt className="text-muted">{t("bl.amount")}</dt><dd className="text-ink">{formatMoney(sub.amount, sub.currency, locale)}</dd></>}
                 {sub.currentPeriodEnd && (
                   <><dt className="text-muted">{t("bl.next")}</dt>
-                  <dd className="text-ink">{sub.cancelAtPeriodEnd ? t("bl.cancels", { date: shortDate(sub.currentPeriodEnd, locale) }) : shortDate(sub.currentPeriodEnd, locale)}</dd></>
+                  <dd className="text-ink">{sub.cancelAtPeriodEnd ? t("bl.cancels", { date: shortDate(sub.cancelAt ?? sub.currentPeriodEnd, locale) }) : shortDate(sub.currentPeriodEnd, locale)}</dd></>
                 )}
               </dl>
             ) : <p className="mt-2 text-sm text-muted">{t("bl.none")}</p>}
@@ -112,7 +112,7 @@ export default async function PlatformTenantPage({ params }: { params: Promise<{
               <p className="mt-3 text-sm"><a href={v.billing.stripeUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-medium text-brand underline underline-offset-2">{t("bl.stripe")}</a></p>
             )}
             <div className="mt-4 border-t border-line pt-4">
-              <OfferPanel tenantId={x.id} name={x.name} canQuote={v.billing.canQuote}
+              <OfferPanel tenantId={x.id} name={x.name} canQuote={v.billing.canQuote} liveOnPro={v.billing.liveOnPro}
                 openOfferText={v.billing.offer ? t("bl.offerOpen", { amount: formatMoney(v.billing.offer.amount, v.billing.offer.currency, locale) }) : null} />
             </div>
             <div className="mt-4 border-t border-line pt-4">

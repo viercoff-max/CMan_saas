@@ -24,8 +24,9 @@ import { sign } from "@/lib/crypto";
 import { hashPassword } from "@/lib/auth";
 import { getData } from "@/lib/data";
 import { setStripeForTests } from "@/lib/billing/stripe";
+import { loadBillingView } from "../data";
 
-const ENV_KEYS = ["STRIPE_SECRET_KEY", "STRIPE_PRO_PRICE_ID", "STRIPE_BUSINESS_PRODUCT_ID", "STRIPE_WEBHOOK_SECRET"] as const;
+const ENV_KEYS = ["STRIPE_SECRET_KEY", "STRIPE_PRO_PRICE_ID", "STRIPE_BUSINESS_PRODUCT_ID", "STRIPE_WEBHOOK_SECRET", "STRIPE_TEST_OPEN", "PLATFORM_ADMIN_EMAILS", "PUBLIC_URL"] as const;
 const saved: Record<string, string | undefined> = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 afterAll(() => { for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
 
@@ -34,8 +35,10 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;|&qu
 const html = (el: unknown) => renderToStaticMarkup(el as ReactElement);
 
 let price: Record<string, unknown> | "fail";
-function stripeOn() {
-  Object.assign(process.env, { STRIPE_SECRET_KEY: "sk_test_dummy_key_not_real", STRIPE_PRO_PRICE_ID: "price_pro_page", STRIPE_BUSINESS_PRODUCT_ID: "prod_biz_page" });
+/** Test keys with the payment screens open to everyone (STRIPE_TEST_OPEN=1), unless `open` is false. */
+function stripeOn(open = true) {
+  Object.assign(process.env, { STRIPE_SECRET_KEY: "sk_test_dummy_key_not_real", STRIPE_PRO_PRICE_ID: "price_pro_page", STRIPE_BUSINESS_PRODUCT_ID: "prod_biz_page", PUBLIC_URL: "https://inbox.test" });
+  if (open) process.env.STRIPE_TEST_OPEN = "1"; else delete process.env.STRIPE_TEST_OPEN;
   price = { tax_behavior: "inclusive" };
   let n = 0;
   setStripeForTests({
@@ -47,7 +50,7 @@ function stripeOn() {
   } as unknown as Stripe);
   return () => n;
 }
-function stripeOff() { for (const k of ENV_KEYS) delete process.env[k]; setStripeForTests(null); }
+function stripeOff() { for (const k of ENV_KEYS) if (k !== "PUBLIC_URL" && k !== "PLATFORM_ADMIN_EMAILS") delete process.env[k]; process.env.PUBLIC_URL = "https://inbox.test"; setStripeForTests(null); }
 
 beforeEach(() => { h.locale = "es"; stripeOff(); });
 afterEach(() => { asUser(null); setStripeForTests(null); });
@@ -216,6 +219,8 @@ describe("Plan y uso with Stripe", () => {
     expect((await getData().tenants.get(t.tenantId))?.plan).toBe("free");
     expect(text(ok)).toContain("Plan actual"); // still Gratis
     expect(text(await render(owner, { checkout: "canceled" }))).toContain("no se cobró nada");
+    expect(text(await render(owner, { billing_error: "demo" }))).toContain("negocio demo no puede pagar");
+    expect(text(await render(owner, { billing_error: "test_mode" }))).toContain("no está disponible por ahora");
     expect(text(await render(owner, { billing_error: "no_offer" }))).toContain("Ya no hay una propuesta abierta");
     expect(await render(owner, { billing_error: "<script>alert(1)</script>" })).not.toContain("<script>alert");
     expect(await render(owner, { checkout: "hacked" })).not.toMatch(/data-testid="checkout-/);
@@ -223,7 +228,7 @@ describe("Plan y uso with Stripe", () => {
   it("fiscal data (CFDI): owner and admin see the form (with the saved values); an agent does not", async () => {
     stripeOn();
     const { t, owner, admin, agent } = await team("On Tax");
-    await getData().billing.saveTaxInfo(t.tenantId, { rfc: "XAXX010101000", legalName: "Razón Social Guardada", taxRegime: "601", postalCode: "06600", cfdiUse: "G03", email: "factura@example.test" });
+    await getData().billing.saveTaxInfo(t.tenantId, { rfc: "XAXX010101000", legalName: "Razón Social Guardada", taxRegime: "612", postalCode: "06600", cfdiUse: "G03", email: "factura@example.test" });
     for (const u of [owner, admin]) {
       const p = await render(u);
       expect(p).toContain('data-testid="tax-info"');
@@ -240,7 +245,7 @@ describe("Plan y uso with Stripe", () => {
   it("another business's fiscal data and subscription never appear", async () => {
     stripeOn();
     const A = await team("On IsoA"), B = await team("On IsoB");
-    await getData().billing.saveTaxInfo(B.t.tenantId, { rfc: "GODE561231GR8", legalName: "Solo de B", taxRegime: "601", postalCode: "11000", cfdiUse: "G03", email: "b@example.test" });
+    await getData().billing.saveTaxInfo(B.t.tenantId, { rfc: "GODE561231GR8", legalName: "Solo de B", taxRegime: "612", postalCode: "11000", cfdiUse: "G03", email: "b@example.test" });
     await getData().billing.ensureCustomer(B.t.tenantId, sid("cus"));
     await getData().billing.save(B.t.tenantId, { status: "past_due", plan: "business" });
     const p = await render(A.owner);
@@ -283,5 +288,107 @@ describe("/precios with Stripe", () => {
     const page = html(await PricingPage());
     expect(page.match(/Contactar con un agente de ventas/g)).toHaveLength(2);
     expect(page).not.toMatch(/suscribirme|data-testid="pro-price"/);
+  });
+});
+
+// ================================================================== review fixes
+describe("just back from paying: no second payment is offered until the webhook lands (H1)", () => {
+  it("?checkout=success replaces both 'Suscribirme a Pro' and 'Aceptar y pagar' with 'Estamos confirmando tu pago…'", async () => {
+    stripeOn();
+    const { t, owner } = await team("On Confirming");
+    await getData().billing.createOffer(t.tenantId, { amount: 149900, currency: "mxn", stripePriceId: sid("price"), createdBy: "admin" });
+    const normal = await render(owner);
+    expect(text(normal)).toContain("Suscribirme a Pro");
+    expect(text(normal)).toContain("Aceptar y pagar");
+    const back = await render(owner, { checkout: "success" });
+    expect(text(back)).not.toContain("Suscribirme a Pro");
+    expect(text(back)).not.toContain("Aceptar y pagar");
+    expect(back).not.toMatch(/name="plan" value="(pro|business)"/);
+    expect(text(back)).toContain("Estamos confirmando tu pago");
+    expect(back).toContain('data-testid="confirming"');
+    // Once the webhook has landed (a live subscription) the message is just a message.
+    await getData().billing.ensureCustomer(t.tenantId, sid("cus"), false);
+    await getData().billing.save(t.tenantId, { status: "active", plan: "pro" });
+    expect(text(await render(owner, { checkout: "success" }))).toContain("Activa");
+  });
+});
+
+describe("test keys on a real site (H3)", () => {
+  it("test key without STRIPE_TEST_OPEN: an ordinary owner sees the page exactly as without Stripe (no price, no buttons, no fiscal form)", async () => {
+    stripeOn(false);
+    const { owner } = await team("Gate owner");
+    const p = await render(owner);
+    expect(text(p)).toContain("Los cobros aún no están activos");
+    expect(p).toContain('href="/contacto?plan=pro"');
+    for (const w of ["Suscribirme", "Aceptar y pagar", "Datos de facturación", "Administrar pago", "Modo de prueba"]) expect(text(p), w).not.toContain(w);
+    expect(p).not.toMatch(/data-testid="(subscription|tax-info|offer|pro-price|past-due)"/);
+  });
+  it("a platform admin sees the payment screens plus the test-mode notice", async () => {
+    stripeOn(false);
+    const { owner } = await team("Gate admin");
+    process.env.PLATFORM_ADMIN_EMAILS = `owner-${owner.userId}@example.test`;
+    const p = await render(owner);
+    expect(p).toContain('data-testid="test-mode"');
+    expect(text(p)).toContain("Suscribirme a Pro");
+    expect(text(p)).toContain("$299 MXN al mes");
+  });
+  it("live keys show the screens to everyone and no test notice", async () => {
+    stripeOn(false);
+    process.env.STRIPE_SECRET_KEY = "sk_live_dummy_not_real";
+    const { owner } = await team("Gate live");
+    const p = await render(owner);
+    expect(text(p)).toContain("Suscribirme a Pro");
+    expect(p).not.toContain('data-testid="test-mode"');
+  });
+  it("/precios hides the price and the subscribe button while test keys are closed; STRIPE_TEST_OPEN=1 shows them", async () => {
+    stripeOn(false);
+    let page = html(await PricingPage());
+    expect(page).not.toMatch(/suscribirme|data-testid="pro-price"/);
+    expect(page.match(/Contactar con un agente de ventas/g)).toHaveLength(2);
+    stripeOn(true);
+    page = html(await PricingPage());
+    expect(text(page)).toContain("Crear cuenta y suscribirme");
+  });
+});
+
+describe("PUBLIC_URL missing: no payment buttons", () => {
+  it("without an https PUBLIC_URL the subscribe / portal buttons are not offered and Pro falls back to sales", async () => {
+    stripeOn();
+    process.env.PUBLIC_URL = "";
+    const { t, owner } = await team("No public url");
+    await getData().billing.ensureCustomer(t.tenantId, sid("cus"), false);
+    await getData().billing.save(t.tenantId, { status: "canceled", plan: "pro" });
+    const p = await render(owner);
+    expect(text(p)).not.toContain("Suscribirme a Pro");
+    expect(text(p)).not.toContain("Administrar pago y facturas");
+    expect(p).toContain('href="/contacto?plan=pro"');
+  });
+});
+
+describe("cancellation date shows cancel_at (LOW)", () => {
+  it("'Se cancela el …' uses the stored cancel_at, not the period end", async () => {
+    stripeOn();
+    const { t, owner } = await team("On CancelAt");
+    await getData().billing.ensureCustomer(t.tenantId, sid("cus"), false);
+    await getData().billing.save(t.tenantId, { stripeSubscriptionId: sid("sub"), status: "active", plan: "pro", amount: 29900, currency: "mxn", currentPeriodEnd: END, cancelAtPeriodEnd: true, cancelAt: "2027-03-02T12:00:00.000Z" });
+    const p = text(await render(owner));
+    expect(p).toContain("Se cancela el 2 de marzo");
+    expect(p).not.toContain("Se cancela el 15 de enero");
+  });
+});
+
+describe("past_due grace on panel load (M2)", () => {
+  it("loading the billing view past the grace period downgrades the business to Free; before it, nothing changes", async () => {
+    stripeOn();
+    const { t, owner } = await team("On Grace");
+    await getData().billing.ensureCustomer(t.tenantId, sid("cus"), false);
+    await getData().platform.updateTenant(t.tenantId, { plan: "pro" });
+    const day = 86_400_000;
+    await getData().billing.save(t.tenantId, { stripeSubscriptionId: sid("sub"), status: "past_due", plan: "pro", pastDueSince: new Date(Date.now() - 3 * day).toISOString() });
+    await loadBillingView(t.tenantId, "owner", owner.userId);
+    expect((await getData().tenants.get(t.tenantId))?.plan).toBe("pro");
+    await getData().billing.save(t.tenantId, { pastDueSince: new Date(Date.now() - 15 * day).toISOString() });
+    await loadBillingView(t.tenantId, "owner", owner.userId);
+    expect((await getData().tenants.get(t.tenantId))?.plan).toBe("free");
   });
 });

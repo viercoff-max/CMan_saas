@@ -9,7 +9,7 @@ import { consoleDict } from "@/lib/platform/console-dict";
 import type { ActionResult } from "@/lib/platform/console";
 import { cancelOfferAction, createOfferAction } from "../../actions";
 
-export function OfferPanel({ tenantId, name, openOfferText, canQuote }: { tenantId: string; name: string; openOfferText: string | null; canQuote: boolean }) {
+export function OfferPanel({ tenantId, name, openOfferText, canQuote, liveOnPro }: { tenantId: string; name: string; openOfferText: string | null; canQuote: boolean; liveOnPro: boolean }) {
   const t = useT(consoleDict);
   const router = useRouter();
   const id = useId();
@@ -30,6 +30,7 @@ export function OfferPanel({ tenantId, name, openOfferText, canQuote }: { tenant
   return (
     <div>
       <h3 className="text-sm font-semibold text-ink">{t("bl.offer")}</h3>
+      {liveOnPro && <p role="note" data-testid="live-pro-note" className="mt-2 rounded-xl border border-amber-300 px-3 py-2 text-sm text-ink">{t("bl.offerLivePro")}</p>}
       {openOfferText ? (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <p className="min-w-0 flex-1 basis-64 text-sm text-ink">{openOfferText}</p>

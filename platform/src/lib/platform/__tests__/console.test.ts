@@ -147,6 +147,7 @@ vi.mock("@/lib/data", () => ({
       setModelPrice: async (price: ModelPrice, by: string) => { h.calls.push("platform.setModelPrice"); h.priceWrites.push({ price, by }); },
     },
     audit: { log: async (tenantId: string, actor: string, action: string, detail = "") => { h.audit.push({ tenantId, actor, action, detail }); } },
+    billing: { get: async () => null, listSubscribed: async () => [] },
     salesLeads: {
       list: async (q: { status?: string; plan?: string } = {}) => { h.calls.push("platform.leads"); h.leadQueries.push(q); return LEADS.filter((l) => (!q.status || l.status === q.status) && (q.plan === undefined || l.plan === q.plan)); },
       countNew: async () => { h.calls.push("platform.leads.count"); return 1; },

@@ -22,7 +22,9 @@ vi.mock("next/navigation", () => ({
 import { asUser, newTenant, type TestTenant } from "@/e2e/helpers";
 import { getData } from "@/lib/data";
 import { setStripeForTests } from "@/lib/billing/stripe";
-import { cancelOffer, changePlan, createOffer, loadOverview, loadTenantDetail, loadTenants, loadSettings, matchesFilter, integrationStatus, type TenantRow } from "../console";
+import { cancelOffer, changePlan, createOffer, deleteDemoTenant, loadOverview, loadTenantDetail, loadTenants, loadSettings, matchesFilter, integrationStatus, type TenantRow } from "../console";
+import { deleteDemoBusiness, DEMO_BUSINESS_ACTION } from "@/lib/demo/business";
+import { DEMO_ACTOR } from "@/lib/demo/content";
 import { createOfferAction, cancelOfferAction, changePlanAction } from "@/app/(platform)/platform/actions";
 import OverviewPage from "@/app/(platform)/platform/page";
 import TenantPage from "@/app/(platform)/platform/tenants/[id]/page";
@@ -135,8 +137,8 @@ describe("overview, filters and the business page", () => {
     await getData().billing.ensureCustomer(a.tenantId, cust);
     await getData().billing.save(a.tenantId, { stripeSubscriptionId: sid("sub"), status: "active", plan: "business", amount: 149900, currency: "mxn", currentPeriodEnd: "2027-01-15T12:00:00.000Z" });
     await getData().billing.createOffer(a.tenantId, { amount: 149900, currency: "mxn", stripePriceId: sid("price"), createdBy: "x" });
-    await getData().billing.saveTaxInfo(a.tenantId, { rfc: "XAXX010101000", legalName: "Razón de A", taxRegime: "601", postalCode: "06600", cfdiUse: "G03", email: "a@example.test" });
-    await getData().billing.saveTaxInfo(b.tenantId, { rfc: "GODE561231GR8", legalName: "Razón de B", taxRegime: "601", postalCode: "11000", cfdiUse: "G03", email: "b@example.test" });
+    await getData().billing.saveTaxInfo(a.tenantId, { rfc: "XAXX010101000", legalName: "Razón de A", taxRegime: "612", postalCode: "06600", cfdiUse: "G03", email: "a@example.test" });
+    await getData().billing.saveTaxInfo(b.tenantId, { rfc: "GODE561231GR8", legalName: "Razón de B", taxRegime: "612", postalCode: "11000", cfdiUse: "G03", email: "b@example.test" });
     const page = html(await TenantPage({ params: Promise.resolve({ id: a.tenantId }) }));
     const tx = text(page);
     expect(page).toContain('data-testid="billing-card"');
@@ -154,7 +156,13 @@ describe("overview, filters and the business page", () => {
     expect(st({}).stripe).toBe("missing");
     expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz" }).stripe).toBe("warn");
     expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz" }).stripe).toBe("warn");
-    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz", STRIPE_PRO_PRICE_ID: "price_1" }).stripe).toBe("ok");
+    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz", STRIPE_PRO_PRICE_ID: "price_1" }).stripe).toBe("warn"); // no PUBLIC_URL
+    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz", STRIPE_PRO_PRICE_ID: "price_1", PUBLIC_URL: "http://holaconversa.com" }).stripe).toBe("warn"); // not https
+    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz", STRIPE_PRO_PRICE_ID: "price_1", PUBLIC_URL: "https://holaconversa.com" }).stripe).toBe("ok");
+    // Negocio quotes need their own product id.
+    expect(st({}).stripeBusiness).toBe("missing");
+    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz" }).stripeBusiness).toBe("warn");
+    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_BUSINESS_PRODUCT_ID: "prod_1" }).stripeBusiness).toBe("ok");
     expect(JSON.stringify(integrationStatus({ STRIPE_SECRET_KEY: "sk_test_zzz" }))).not.toContain("zzz");
     const v = await loadSettings(new Date(), { STRIPE_SECRET_KEY: "sk_test_zzz" });
     expect(JSON.stringify(v)).not.toContain("sk_test_zzz");
@@ -287,5 +295,116 @@ describe("only platform admins reach the billing actions (cross-tenant negative)
     expect(await cancelOfferAction({})).toEqual({ ok: false, error: "invalid" });
     expect(await createOfferAction({ tenantId: biz.tenantId, pesos: "1000" })).toEqual({ ok: true });
     expect(await cancelOfferAction({ tenantId: biz.tenantId })).toEqual({ ok: true });
+  });
+});
+
+// ================================================================== review fixes
+describe("one definition of 'Pagando' (active + trialing) in the filter, the tile and the badge", () => {
+  it("a trialing subscription is counted in the filter, the 'paying' counter and MRR, and its badge says so", async () => {
+    stripeOn();
+    const a = await business("PaysActive"), b = await business("PaysTrial"), c = await business("PastDueOnly");
+    await subscribe(a.tenantId, { status: "active", plan: "pro", amount: 29900, currency: "mxn" });
+    await subscribe(b.tenantId, { status: "trialing", plan: "pro", amount: 29900, currency: "mxn" });
+    await subscribe(c.tenantId, { status: "past_due", plan: "pro", amount: 29900, currency: "mxn" });
+    const paying = await loadTenants({ filter: "paying", q: "Pays" });
+    expect(paying.items.map((x) => x.id).sort()).toEqual([a.tenantId, b.tenantId].sort());
+    expect(paying.counts.paying).toBe(2);
+    const due = await loadTenants({ filter: "past_due", q: "PastDueOnly" });
+    expect(due.items.map((x) => x.id)).toEqual([c.tenantId]);
+    const o = await loadOverview({});
+    expect(o.billing!.paying).toBeGreaterThanOrEqual(2);
+    const list = text(html(await TenantsPage({ searchParams: Promise.resolve({ q: "PaysTrial" }) })));
+    expect(list).toContain("Pagando · prueba");
+  });
+});
+
+describe("payment filters only exist while billing is on", () => {
+  it("billing off: no 'Pagando' / 'Pago pendiente' chips or counts; billing on: they are there", async () => {
+    const off = text(html(await TenantsPage({ searchParams: Promise.resolve({}) })));
+    expect(off).not.toContain("Pagando");
+    expect(off).not.toContain("Pago pendiente");
+    expect((await loadTenants({})).billing).toBe(false);
+    stripeOn();
+    const on = text(html(await TenantsPage({ searchParams: Promise.resolve({}) })));
+    expect(on).toContain("Pagando");
+    expect(on).toContain("Pago pendiente");
+    expect((await loadTenants({})).billing).toBe(true);
+  });
+});
+
+describe("the plan lock is one rule: a live subscription row, whether or not Stripe is configured; and it fails closed", () => {
+  it("billing OFF but a live row exists: the action refuses AND the page shows the lock note with the button disabled", async () => {
+    const biz = await business("Lock off");
+    await subscribe(biz.tenantId, { status: "active", plan: "pro" });
+    expect(await changePlan(biz.tenantId, "free", "support")).toEqual({ ok: false, error: "stripe_controlled" });
+    const v = await loadTenantDetail(biz.tenantId);
+    expect(v?.planLocked).toBe(true);
+    expect(v?.billing).toBeNull(); // Stripe off: no billing card...
+    const page = html(await TenantPage({ params: Promise.resolve({ id: biz.tenantId }) }));
+    expect(page).toMatch(/<button[^>]*disabled=""[^>]*>Cambiar plan<\/button>/); // ...but the plan is still locked, visibly
+    expect(text(page)).toContain("Este plan lo controla Stripe");
+  });
+  it("no live row: the button is enabled and the action works (billing on or off)", async () => {
+    const biz = await business("Lock none");
+    expect((await loadTenantDetail(biz.tenantId))?.planLocked).toBe(false);
+    expect(await changePlan(biz.tenantId, "pro", "courtesy")).toMatchObject({ ok: true });
+    await subscribe(biz.tenantId, { status: "canceled", plan: "pro" });
+    expect((await loadTenantDetail(biz.tenantId))?.planLocked).toBe(false);
+  });
+  it("if the billing row cannot be read the change is refused (fail CLOSED) and the page shows it locked", async () => {
+    const biz = await business("Lock closed");
+    const spy = vi.spyOn(getData().billing, "get").mockRejectedValue(new Error("relation does not exist"));
+    expect(await changePlan(biz.tenantId, "business", "upgrade")).toEqual({ ok: false, error: "failed" });
+    expect((await loadTenantDetail(biz.tenantId))?.planLocked).toBe(true);
+    spy.mockRestore();
+    expect((await getData().tenants.get(biz.tenantId))?.plan).toBe("free"); // nothing changed
+  });
+});
+
+describe("Pro -> Negocio guidance in the quote panel (M4)", () => {
+  it("a business with a live Pro subscription gets the 'swap the price in Stripe' note; one without does not", async () => {
+    stripeOn();
+    const pro = await business("Panel pro"), free = await business("Panel free");
+    await subscribe(pro.tenantId, { status: "active", plan: "pro", amount: 29900, currency: "mxn" });
+    const withNote = html(await TenantPage({ params: Promise.resolve({ id: pro.tenantId }) }));
+    expect(withNote).toContain('data-testid="live-pro-note"');
+    expect(text(withNote)).toContain("ya paga el plan Pro");
+    expect(text(withNote)).toContain("Actualizar suscripción");
+    expect(text(withNote)).toContain("NO cambia su suscripción");
+    expect(html(await TenantPage({ params: Promise.resolve({ id: free.tenantId }) }))).not.toContain('data-testid="live-pro-note"');
+    // A cancelled Pro is not "live": no note.
+    await getData().billing.save(pro.tenantId, { status: "canceled" });
+    expect(html(await TenantPage({ params: Promise.resolve({ id: pro.tenantId }) }))).not.toContain('data-testid="live-pro-note"');
+  });
+});
+
+describe("a business with a live subscription cannot be deleted as a demo (H4)", () => {
+  const demo = async (name: string) => {
+    const biz = await business(name);
+    await getData().audit.log(biz.tenantId, DEMO_ACTOR, DEMO_BUSINESS_ACTION, "template:cocina");
+    return biz;
+  };
+  it("deleteDemoBusiness refuses with 'has_subscription' for every live status and fails closed when billing is on and unreadable", async () => {
+    stripeOn();
+    for (const status of ["active", "trialing", "past_due"] as const) {
+      const biz = await demo(`Demo ${status}`);
+      await subscribe(biz.tenantId, { status, plan: "pro" });
+      expect(await deleteDemoBusiness(biz.tenantId, "u")).toEqual({ ok: false, error: "has_subscription" });
+    }
+    const biz = await demo("Demo unreadable");
+    const spy = vi.spyOn(getData().billing, "get").mockRejectedValue(new Error("down"));
+    expect(await deleteDemoBusiness(biz.tenantId, "u")).toEqual({ ok: false, error: "has_subscription" });
+    spy.mockRestore();
+    expect((await getData().tenants.get(biz.tenantId))?.id).toBe(biz.tenantId); // still there
+  });
+  it("the console action says so, and a cancelled subscription no longer blocks (the SQLite store cannot remove a tenant: it fails after the check)", async () => {
+    stripeOn();
+    const biz = await demo("Demo console");
+    await subscribe(biz.tenantId, { status: "active", plan: "pro" });
+    const slug = (await getData().tenants.get(biz.tenantId))!.slug;
+    expect(await deleteDemoTenant(biz.tenantId, slug)).toEqual({ ok: false, error: "has_subscription" });
+    await getData().billing.save(biz.tenantId, { status: "canceled" });
+    const after = await deleteDemoTenant(biz.tenantId, slug);
+    expect(after).not.toEqual({ ok: false, error: "has_subscription" });
   });
 });

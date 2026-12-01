@@ -12,6 +12,8 @@ import { telegramDeleteWebhook } from "../channels/telegram";
 import type { TelegramChannelSecrets } from "../channels/telegram-secret";
 import { DEMO_ACTOR, DEMO_PREFIX } from "./content";
 import { writeDemoConversations } from "./index";
+import { billingEnabled } from "../billing/stripe";
+import { hasLiveSubscription } from "../data/rules";
 import { DEMO_TEMPLATES, type DemoTemplateKey } from "./templates";
 
 export const DEMO_BUSINESS_ACTION = "demo.business";
@@ -62,7 +64,7 @@ export async function seedDemoBusiness(tenantId: string, key: DemoTemplateKey, n
   return { conversations: convs.length, messages, sections: CONTEXT_SECTION_KEYS.length };
 }
 
-export type DeleteDemoResult = { ok: true } | { ok: false; error: "not_demo" | "legal_hold" | "failed" };
+export type DeleteDemoResult = { ok: true } | { ok: false; error: "not_demo" | "legal_hold" | "has_subscription" | "failed" };
 
 /**
  * Deletes a demo business completely. The CALLER must have checked that the session user is the OWNER of this
@@ -72,6 +74,13 @@ export type DeleteDemoResult = { ok: true } | { ok: false; error: "not_demo" | "
 export async function deleteDemoBusiness(tenantId: string, actor?: string): Promise<DeleteDemoResult> {
   if (!(await isDemoBusiness(tenantId))) return { ok: false, error: "not_demo" };
   const data = getData();
+  // A business with a live Stripe subscription is never deleted from here (the customer would keep being charged and the
+  // billing rows would vanish): the subscription must be cancelled in Stripe first. Fails closed when billing is on and unreadable.
+  try {
+    if (hasLiveSubscription((await data.billing.get(tenantId))?.status)) return { ok: false, error: "has_subscription" };
+  } catch {
+    if (billingEnabled()) return { ok: false, error: "has_subscription" };
+  }
   // Uncapped count in the database (not a capped list): any REAL conversation under legal hold blocks the delete.
   if ((await data.conversations.countLegalHolds(tenantId, DEMO_PREFIX)) > 0) return { ok: false, error: "legal_hold" };
 

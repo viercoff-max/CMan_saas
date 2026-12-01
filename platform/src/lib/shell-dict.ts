@@ -50,6 +50,7 @@ export const shellDict: Dict = {
     "dash.step.addons": "Conecta tu tienda Shopify (opcional)", "dash.step.test": "Prueba cómo responde tu asistente (sin conectar nada)",
     "dash.done": "Listo", "dash.open": "Abrir", "dash.start": "Empezar", "dash.review": "Revisar", "dash.next": "Siguiente paso", "dash.optional": "Opcional", "dash.allDone": "Todo listo. Tu asistente ya puede atender a tus clientes.", "dash.demo": "Estás en modo demostración: el asistente NO consulta pedidos reales. Conecta tu tienda para activarlo.", "dash.step": "Paso {n}", "dash.stats.waiting": "Esperan a una persona", "dash.stats.urgent": "{n} urgente(s)", "dash.stats.botNow": "Con el asistente ahora", "dash.stats.resolved": "Resueltos",
     "nav.menu": "Menú", "nav.menuOpen": "Abrir menú", "nav.menuClose": "Cerrar menú",
+    "demo.err.has_subscription": "Este negocio tiene una suscripción vigente: cancélala primero en Planes y uso (Administrar pago y facturas) y luego bórralo.",
   },
   en: {
     "nav.brand": "Brand", "nav.billing": "Plan and usage", "nav.group.attention": "Attention", "nav.group.assistant": "Your assistant", "nav.group.connections": "Connections", "nav.group.business": "Your business",
@@ -101,5 +102,6 @@ export const shellDict: Dict = {
     "dash.step.addons": "Connect your Shopify store (optional)", "dash.step.test": "Try how your assistant replies (nothing needs to be connected)",
     "dash.done": "Done", "dash.open": "Open", "dash.start": "Start", "dash.review": "Review", "dash.next": "Next step", "dash.optional": "Optional", "dash.allDone": "All set. Your assistant is ready to help your customers.", "dash.demo": "You are in demo mode: the assistant does NOT look up real orders. Connect your store to turn it on.", "dash.step": "Step {n}", "dash.stats.waiting": "Waiting for a person", "dash.stats.urgent": "{n} urgent", "dash.stats.botNow": "With the assistant now", "dash.stats.resolved": "Resolved",
     "nav.menu": "Menu", "nav.menuOpen": "Open menu", "nav.menuClose": "Close menu",
+    "demo.err.has_subscription": "This business has a live subscription: cancel it first in Plan and usage (Manage payment and invoices), then delete it.",
   },
 };

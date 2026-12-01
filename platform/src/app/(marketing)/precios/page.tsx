@@ -6,7 +6,7 @@ import { getLocale } from "@/lib/i18n";
 import { Card, LinkButton } from "@/components/ui";
 import { pricing } from "@/lib/platform/content";
 import { publicMetadata } from "@/lib/platform/seo";
-import { getProPrice } from "@/lib/billing/stripe";
+import { getProPrice, stripeMode, testOpen } from "@/lib/billing/stripe";
 import { priceLine } from "@/lib/billing/format";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -17,7 +17,9 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function PricingPage() {
   const locale = await getLocale();
   const c = pricing[locale];
-  const proPrice = await getProPrice(); // null when Stripe is off, not configured or unreachable: then Pro looks as before
+  // null when Stripe is off, not configured or unreachable: then Pro looks as before. With TEST keys the public site never
+  // offers payment (unless STRIPE_TEST_OPEN=1): a real visitor must not be sent to a checkout that only takes test cards.
+  const proPrice = stripeMode() === "test" && !testOpen() ? null : await getProPrice();
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 md:px-8 md:py-14">
       <h1 className="text-3xl font-bold tracking-tight text-ink md:text-4xl">{c.title}</h1>

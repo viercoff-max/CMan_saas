@@ -13,7 +13,8 @@ import { isDemoBusiness } from "@/lib/demo/business";
 import { DemoBanner } from "./DemoBanner";
 import { NoticeListener } from "@/components/NoticeListener";
 import { BillingBanner } from "./BillingBanner";
-import { billingEnabled } from "@/lib/billing/stripe";
+import { billingVisibleTo } from "@/lib/billing/access";
+import { enforcePastDueGrace } from "@/lib/billing/webhook";
 import { getData } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
@@ -32,8 +33,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     // Tenant theme computed HERE (server side) and applied as an inline style: no flash of the default colours.
     loadShellBrand(session.tenantId, tenantName),
     supabaseMode ? isDemoBusiness(session.tenantId).catch(() => false) : Promise.resolve(false),
-    // Only when Stripe is configured (no extra read otherwise): a failed payment shows a notice on every screen.
-    billingEnabled() ? getData().billing.get(session.tenantId).then((b) => b?.status ?? null).catch(() => null) : Promise.resolve(null),
+    // Only when Stripe is configured and the payment screens are visible to this person (no extra read otherwise): a failed
+    // payment shows a notice on every screen, and a past_due subscription past its grace period loses the paid plan.
+    billingVisibleTo(session.userId).then(async (visible) => {
+      if (!visible) return null;
+      await enforcePastDueGrace(session.tenantId).catch(() => false);
+      return (await getData().billing.get(session.tenantId))?.status ?? null;
+    }).catch(() => null),
   ]);
   const waiting = counts.needs_human;
 
