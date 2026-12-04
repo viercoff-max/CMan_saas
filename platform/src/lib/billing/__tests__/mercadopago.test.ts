@@ -343,6 +343,19 @@ describe("cancel and lapse", () => {
     expect(await enforceMpPlan(manual.tenantId, new Date(Date.now() + 30 * DAY))).toBe(false);
     expect(await planOf(manual.tenantId)).toBe("business");
   });
+  it("overdue here but paid at Mercado Pago (a lost notification): the re-read keeps the plan", async () => {
+    const t = await newTenant("MP lost webhook", { plan: "free" });
+    const id = await subscribed(t, "pro", 1);
+    // Mercado Pago charged the renewal and moved the date, but we never got the notification.
+    preapprovals.get(id)!.next_payment_date = new Date(Date.now() + 45 * DAY).toISOString();
+    expect(await enforceMpPlan(t.tenantId, new Date(Date.now() + 16 * DAY))).toBe(false);
+    expect(await planOf(t.tenantId)).toBe("pro");
+    expect(calls.filter((c) => c.method === "GET" && c.path === `/preapproval/${id}`).length).toBeGreaterThanOrEqual(2);
+    // Mercado Pago unreachable during the re-read: the local rule still applies (no plan forever on an outage).
+    failNext = { path: /^\/preapproval\//, status: 503 };
+    expect(await enforceMpPlan(t.tenantId, new Date(Date.now() + 60 * DAY))).toBe(true);
+    expect(await planOf(t.tenantId)).toBe("free");
+  });
   it("Mercado Pago off: the lazy check does nothing", async () => {
     const t = await newTenant("MP off lapse", { plan: "free" });
     await subscribed(t, "basic", 1);
@@ -368,7 +381,7 @@ describe("UIA packs", () => {
     const order = await boughtPack(t);
     expect(order).toMatchObject({ units: 4000, amountCents: 56840, currency: "mxn", status: "pending" });
     const pref = calls.find((c) => c.path === "/checkout/preferences")!;
-    expect(pref.body).toMatchObject({ external_reference: `pack:${order.id}`, notification_url: `${BASE}/api/webhooks/mercadopago`, expires: true, items: [{ quantity: 1, currency_id: "MXN", unit_price: 568.4 }] });
+    expect(pref.body).toMatchObject({ external_reference: `pack:${order.id}`, notification_url: `${BASE}/api/webhooks/mercadopago?source_news=webhooks`, expires: true, items: [{ quantity: 1, currency_id: "MXN", unit_price: 568.4 }] });
     expect(pref.headers["x-idempotency-key"]).toBe(`pack-${order.id}`);
   });
   it("an approved payment credits the pack ONCE; other statuses, amounts, currencies or modes are ignored", async () => {

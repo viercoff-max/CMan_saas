@@ -116,7 +116,8 @@ export async function startPackPurchase(a: BillingActor, baseUrl: string): Promi
     });
     const pref = await createPackPreference({
       orderId: order.id, title: `Paquete de ${UIA_PACK.units.toLocaleString("es-MX")} UIA`, amount: order.amountCents / 100,
-      backUrl: `${baseUrl}/billing?mp=pack`, notificationUrl: `${baseUrl}/api/webhooks/mercadopago`,
+      backUrl: `${baseUrl}/billing?mp=pack`, // source_news=webhooks: only signed Webhooks notifications (no unsigned IPN copies, which would be rejected).
+      notificationUrl: `${baseUrl}/api/webhooks/mercadopago?source_news=webhooks`,
     });
     const url = isMpCheckoutUrl(pref.init_point) ? pref.init_point : isMpCheckoutUrl(pref.sandbox_init_point) ? pref.sandbox_init_point : null;
     if (!url) return fail("failed");
@@ -218,7 +219,19 @@ export async function enforceMpPlan(tenantId: string, now = new Date()): Promise
   const data = getData();
   const t = await data.tenants.get(tenantId);
   if (!t || t.plan === "free") return false;
-  if (!lapsedPlan(await data.mercadopago.subscriptions(tenantId), t.plan, now, mpGraceDays())) return false;
+  const grace = mpGraceDays();
+  let subs = await data.mercadopago.subscriptions(tenantId);
+  if (!lapsedPlan(subs, t.plan, now, grace)) return false;
+  // Overdue but still "authorized": a renewal notification may have been lost. Re-read those from Mercado Pago first
+  // (syncPreapproval applies whatever is true there), so a business that did pay is never moved to Gratis by mistake.
+  const overdueIds = subs.filter((s) => s.status === "authorized").map((s) => s.preapprovalId);
+  if (overdueIds.length) {
+    for (const id of overdueIds) await syncPreapproval(id, now).catch((e) => console.error(`[billing] mercadopago re-read failed: ${mpErrorCode(e)}`));
+    const fresh = await data.tenants.get(tenantId);
+    if (!fresh || fresh.plan === "free") return !!fresh && fresh.plan !== t.plan;
+    subs = await data.mercadopago.subscriptions(tenantId);
+    if (!lapsedPlan(subs, fresh.plan, now, grace)) return false;
+  }
   const change = await applyPlan(data, tenantId, "free");
   if (change) await data.audit.log(tenantId, MP_AUDIT_ACTOR, "billing.subscription", `mp;status=lapsed;plan=${change}`).catch(() => undefined);
   return !!change;
