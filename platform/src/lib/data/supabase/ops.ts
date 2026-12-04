@@ -2,10 +2,11 @@
 // The limiter API speaks epoch ms; engine_lookup_failures.at / engine_inbound_log.at / login_attempts.at are
 // timestamptz (converted with msToIso). rate_limits.window_start is a bigint of epoch ms (as in SQLite).
 // Counters that must be atomic use RPCs (usage_add, rate_limit_hit: migration 20261120100000_server_rpc_counters).
-import { nonNeg, normalizeModel, splitInput, tokensRemaining, usagePeriod } from "../rules";
-import { AUDIT_GLOBAL_TENANT, type AuditQuery, type AuditRepo, type LimiterRepo, type ModelUsageRow, type RateLimitsRepo, type UsageRepo } from "../types";
+import { DataValidationError } from "../errors";
+import { nonNeg, normalizeModel, splitInput, tokensRemaining, uiaRemaining, usagePeriod } from "../rules";
+import { AUDIT_GLOBAL_TENANT, type AuditQuery, type AuditRepo, type LimiterRepo, type ModelUsageRow, type RateLimitsRepo, type UiaStatus, type UsageRepo } from "../types";
 import { scoped, type Db, type Query, type Scoped } from "./client";
-import { allRows, cap, count, isoOr, mapUsage, msToIso, obj, one, rows, run } from "./map";
+import { allRows, cap, count, isUniqueViolation, isoOr, mapUsage, msToIso, obj, one, rows, run } from "./map";
 
 function auditFilter(q: Query, f: AuditQuery = {}): Query {
   if (f.actor !== undefined) q = q.eq("actor", f.actor);
@@ -64,6 +65,8 @@ export function usageRepo(db: Db): UsageRepo {
           p_cache_read: c.cacheRead, p_output: nonNeg(v.outputTokens),
         }), "usage.recordModel");
       }
+      // Answers past the month's UIA are paid with packs (atomic: pack_used = greatest(pack_used, requests - allowance)).
+      await run(s.rpc("uia_mark_pack_used", { p_period: period }), "usage.packUsed");
       return mapUsage(s.tenantId, period, r);
     },
     async get(tenantId, period = usagePeriod()) { return readUsage(scoped(db, tenantId), period); },
@@ -77,10 +80,35 @@ export function usageRepo(db: Db): UsageRepo {
       const t = await one(db.from("tenants").select("ai_monthly_token_cap, status").eq("id", s.tenantId).maybeSingle(), "usage.remaining");
       if (!t) return 0; // unknown tenant: no budget (fail closed)
       if (t.status !== "active") return 0; // L1: suspended / deleted tenants spend nothing
+      if ((await uiaStatus(s, now)).remaining <= 0) return 0; // no AI units left (the cap customers see)
       const u = await readUsage(s, usagePeriod(now));
       return tokensRemaining(t.ai_monthly_token_cap, u.inputTokens, u.outputTokens);
     },
+    async uia(tenantId, now = new Date()) { return uiaStatus(scoped(db, tenantId), now); },
+    async addUiaPack(tenantId, p, at = new Date()) {
+      const s = scoped(db, tenantId);
+      const units = Number(p.units);
+      if (!Number.isInteger(units) || units < 1 || units > 1_000_000 || (p.source !== "purchase" && p.source !== "grant")) throw new DataValidationError("pack");
+      const ref = p.ref == null ? null : String(p.ref).slice(0, 120);
+      if (ref !== null && !ref) throw new DataValidationError("ref");
+      const r = await s.from("tenant_uia_packs").insert({ units, source: p.source, ref, created_by: p.createdBy ?? null, created_at: at.toISOString() });
+      if (isUniqueViolation(r.error, "tenant_uia_packs_ref_key")) return { added: false };
+      await run(Promise.resolve(r), "usage.addUiaPack");
+      return { added: true };
+    },
+    async uiaPacks(tenantId) {
+      const rs = await rows(scoped(db, tenantId).from("tenant_uia_packs").select("id, units, source, created_at")
+        .order("created_at", { ascending: false }).limit(50), "usage.uiaPacks");
+      return rs.map((r) => ({ id: String(r.id), units: Number(r.units ?? 0), source: r.source === "purchase" ? "purchase" as const : "grant" as const, createdAt: isoOr(r.created_at) }));
+    },
   };
+}
+
+async function uiaStatus(s: Scoped, now: Date): Promise<UiaStatus> {
+  const r = obj((await run(s.rpc("uia_status", { p_period: usagePeriod(now) }), "usage.uia")).data);
+  const allowance = nonNeg(r.allowance), used = nonNeg(r.used);
+  const packBalance = Math.max(0, nonNeg(r.packs_total) - nonNeg(r.packs_used));
+  return { allowance, used, packBalance, remaining: uiaRemaining(allowance, used, packBalance) };
 }
 
 export function limiterRepo(db: Db): LimiterRepo {

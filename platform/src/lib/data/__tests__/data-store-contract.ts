@@ -36,7 +36,12 @@ const sid = (p: string) => `${p}_${randomUUID().replace(/-/g, "")}`;
 export function defineDataStoreContract(t: ContractTarget): void {
   describe(`DataStore contract [${t.name}]`, () => {
     let data: DataStore;
-    const newTenant = async (p: string, name = p) => data.tenants.ensure(tenantKey(p), name);
+    // Contract tenants get some UIA so the token budget is what these tests measure (a tenant with 0 UIA has no AI).
+    const newTenant = async (p: string, name = p) => {
+      const id = await data.tenants.ensure(tenantKey(p), name);
+      await data.platform.updateTenant(id, { aiMonthlyUia: 1_000 });
+      return id;
+    };
     // Default monthly AI cap of a new tenant: Supabase self-serve 300k (M3 migration), SQLite on-prem 2M.
     const CAP = () => (data.backend === "supabase" ? SUPABASE_FREE_TOKEN_CAP : TENANT_DEFAULTS.aiMonthlyTokenCap);
     beforeEach(() => { data = t.store(); });
@@ -48,8 +53,8 @@ export function defineDataStoreContract(t: ContractTarget): void {
       let bCustomer = "", bSub = "", bPrice = "";
 
       beforeEach(async () => {
-        A = await data.tenants.ensure(tenantKey("ta"), "Tenant A");
-        B = await data.tenants.ensure(tenantKey("tb"), "Tenant B");
+        A = await newTenant("ta", "Tenant A");
+        B = await newTenant("tb", "Tenant B");
         if (t.addMember) await t.addMember(B, `b-${randomUUID()}@example.test`, "B admin");
 
         await data.settings.save(B, { agentName: "Bot B", handoffEmail: "ops@b.test", toneLevel: 5 });
@@ -601,6 +606,54 @@ export function defineDataStoreContract(t: ContractTarget): void {
         expect(await data.usage.remaining(T, new Date("2000-01-20T00:00:00Z"))).toBe(0);
         expect(await data.usage.remaining(T)).toBe(CAP() - 2000);
         expect(await data.usage.remaining(randomUUID())).toBe(0);
+      });
+
+      it("UIA: monthly allowance first, then packs (never expire); 0 UIA left blocks the token budget too", async () => {
+        const T = await newTenant("uia");
+        await data.platform.updateTenant(T, { aiMonthlyUia: 3 });
+        const jan = new Date("2000-01-10T00:00:00Z"), feb = new Date("2000-02-10T00:00:00Z");
+        expect(await data.usage.uia(T, jan)).toEqual({ allowance: 3, used: 0, packBalance: 0, remaining: 3 });
+        for (let i = 0; i < 2; i++) await data.usage.record(T, { inputTokens: 10, outputTokens: 5, requests: 1 }, jan);
+        expect(await data.usage.uia(T, jan)).toEqual({ allowance: 3, used: 2, packBalance: 0, remaining: 1 });
+        expect(await data.usage.remaining(T, jan)).toBeGreaterThan(0);
+        for (let i = 0; i < 2; i++) await data.usage.record(T, { inputTokens: 10, outputTokens: 5, requests: 1 }, jan); // 1 over
+        expect((await data.usage.uia(T, jan)).remaining).toBe(0);
+        expect(await data.usage.remaining(T, jan)).toBe(0); // the engine hands off: no UIA left
+        // A pack: credited once per ref (a payment id), the overflow above is taken from it.
+        expect(await data.usage.addUiaPack(T, { units: 10, source: "purchase", ref: `pay-${T}` }, jan)).toEqual({ added: true });
+        expect(await data.usage.addUiaPack(T, { units: 10, source: "purchase", ref: `pay-${T}` }, jan)).toEqual({ added: false });
+        expect(await data.usage.uia(T, jan)).toEqual({ allowance: 3, used: 4, packBalance: 9, remaining: 9 });
+        expect(await data.usage.remaining(T, jan)).toBeGreaterThan(0);
+        await data.usage.record(T, { inputTokens: 10, outputTokens: 5, requests: 1 }, jan);
+        expect((await data.usage.uia(T, jan)).packBalance).toBe(8);
+        // Next month: the monthly UIA start again and the pack balance carries over.
+        expect(await data.usage.uia(T, feb)).toEqual({ allowance: 3, used: 0, packBalance: 8, remaining: 11 });
+        await data.usage.record(T, { inputTokens: 10, outputTokens: 5, requests: 1 }, feb);
+        expect(await data.usage.uia(T, feb)).toEqual({ allowance: 3, used: 1, packBalance: 8, remaining: 10 });
+        // Grants without a ref are separate entries; the list is the tenant's own, newest first.
+        expect(await data.usage.addUiaPack(T, { units: 5, source: "grant", createdBy: "admin" }, feb)).toEqual({ added: true });
+        expect((await data.usage.uiaPacks(T)).map((x) => [x.units, x.source])).toEqual([[5, "grant"], [10, "purchase"]]);
+        for (const bad of [0, -1, 1.5, 1_000_001, Number.NaN]) {
+          await expect(data.usage.addUiaPack(T, { units: bad, source: "grant" })).rejects.toBeInstanceOf(DataValidationError);
+        }
+        await expect(data.usage.addUiaPack(T, { units: 1, source: "gift" as never })).rejects.toBeInstanceOf(DataValidationError);
+        // Unknown tenant: nothing at all.
+        expect(await data.usage.uia(data.backend === "supabase" ? randomUUID() : `nope-${randomUUID()}`)).toEqual({ allowance: 0, used: 0, packBalance: 0, remaining: 0 });
+      });
+
+      it("UIA packs never cross tenants: B does not see, spend or re-credit A's pack", async () => {
+        const A = await newTenant("uiaa"), B = await newTenant("uiab");
+        await data.platform.updateTenant(A, { aiMonthlyUia: 0 });
+        await data.platform.updateTenant(B, { aiMonthlyUia: 0 });
+        const ref = `pay-x-${A}`;
+        expect(await data.usage.addUiaPack(A, { units: 50, source: "purchase", ref })).toEqual({ added: true });
+        expect(await data.usage.addUiaPack(B, { units: 50, source: "purchase", ref })).toEqual({ added: false }); // one payment, one credit
+        expect(await data.usage.uiaPacks(B)).toEqual([]);
+        expect((await data.usage.uia(B)).packBalance).toBe(0);
+        expect(await data.usage.remaining(B)).toBe(0);
+        await data.usage.record(B, { inputTokens: 1, outputTokens: 1, requests: 7 });
+        expect((await data.usage.uia(A)).packBalance).toBe(50); // B's usage never spends A's pack
+        expect((await data.usage.uia(A)).remaining).toBe(50);
       });
 
       it("platformAdmins.isPlatformAdmin is true only for configured admins", async () => {

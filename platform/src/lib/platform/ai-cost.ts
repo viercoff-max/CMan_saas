@@ -57,7 +57,7 @@ export function fallbackPrice(env: Record<string, string | undefined> = process.
 
 export function buildPriceBook(prices: ModelPrice[], env: Record<string, string | undefined> = process.env): PriceBook {
   const map = new Map(prices.map((p) => [p.model, p]));
-  const defaultModel = normalizeModel(env.ANTHROPIC_MODEL) ?? DEFAULT_ANTHROPIC_MODEL;
+  const defaultModel = (env.ALLOW_MODEL_OVERRIDE === "1" ? normalizeModel(env.ANTHROPIC_MODEL) : null) ?? DEFAULT_ANTHROPIC_MODEL;
   const own = map.get(defaultModel);
   return { prices: map, defaultModel, defaultPrice: own ?? fallbackPrice(env), defaultFromFallback: !own };
 }

@@ -26,7 +26,7 @@ const FONT = /^[A-Za-z0-9 ]{1,60}$/;
 
 /** Same rules as the CHECK constraints of public.sales_leads. Returns the trimmed input. */
 export const LEAD_SIZES = ["", "small", "mid", "large"] as const;
-export const LEAD_PLANS = ["", "free", "pro", "business"] as const;
+export const LEAD_PLANS = ["", "free", "basic", "pro", "business"] as const;
 export const LEAD_STATUSES = ["new", "contacted", "closed"] as const;
 export function validateSalesLead(i: import("./types").SalesLeadInput): import("./types").SalesLeadInput {
   const t = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -260,10 +260,21 @@ export function validateTaxInfo(i: TaxInfoInput): TaxInfoInput {
 export const LIVE_SUBSCRIPTION_STATUSES: readonly string[] = ["trialing", "active", "past_due"];
 export const hasLiveSubscription = (status: unknown): boolean => typeof status === "string" && LIVE_SUBSCRIPTION_STATUSES.includes(status);
 
-/** Monthly AI token cap of each plan when a subscription is active. Free keeps the backend's new-tenant default. */
-export const PLAN_AI_CAPS = { pro: 3_000_000, business: 10_000_000 } as const;
-export function planAiCap(plan: TenantPlan, backend: "sqlite" | "supabase", env: Record<string, string | undefined> = process.env): number {
+/** AI units (UIA) per month of each plan: 1 UIA = 1 answer from the assistant. Gratis has no AI (options menu). */
+export const PLAN_UIA = { free: 0, basic: 4_000, pro: 12_000, business: 40_000 } as const satisfies Record<TenantPlan, number>;
+/** One extra pack: units and price in MXN before IVA (paid once, never expires, used after the month's UIA). */
+export const UIA_PACK = { units: 4_000, priceMxn: 490 } as const;
+/** Hidden token guard per UIA (an answer uses ~3k tokens; this only stops abuse, customers never see tokens). */
+export const TOKENS_PER_UIA_GUARD = 8_000;
+export const PLANS: readonly TenantPlan[] = ["free", "basic", "pro", "business"];
+export const isPlan = (p: unknown): p is TenantPlan => typeof p === "string" && (PLANS as readonly string[]).includes(p);
+/** Monthly token guard of a plan. Gratis keeps the backend's new-tenant default (it does not call the AI). */
+export function planAiCap(plan: TenantPlan, backend: "sqlite" | "supabase"): number {
   if (plan === "free") return backend === "supabase" ? SUPABASE_FREE_TOKEN_CAP : TENANT_DEFAULTS.aiMonthlyTokenCap;
-  const raw = Number(plan === "pro" ? env.AI_CAP_PRO : env.AI_CAP_BUSINESS);
-  return Number.isInteger(raw) && raw > 0 && raw <= 1_000_000_000 ? raw : PLAN_AI_CAPS[plan];
+  return PLAN_UIA[plan] * TOKENS_PER_UIA_GUARD;
 }
+/** The tenant fields a plan sets: plan, its UIA and its token guard. */
+export const planPatch = (plan: TenantPlan, backend: "sqlite" | "supabase") => ({ plan, aiMonthlyUia: PLAN_UIA[plan], aiMonthlyTokenCap: planAiCap(plan, backend) });
+/** UIA left: unused monthly allowance plus the pack balance (both never negative). */
+export const uiaRemaining = (allowance: unknown, used: unknown, packBalance: unknown): number =>
+  Math.max(0, nonNeg(allowance) - nonNeg(used)) + Math.max(0, Number(packBalance) || 0);

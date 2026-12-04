@@ -63,7 +63,7 @@ async function addUser(tenantId: string, role: "agent" | "admin" | "owner"): Pro
 }
 /** A business with an owner, an admin and an agent. */
 async function team(name: string) {
-  const t = await newTenant(name);
+  const t = await newTenant(name, { plan: "free" });
   return { t, owner: await addUser(t.tenantId, "owner"), admin: await addUser(t.tenantId, "admin"), agent: await addUser(t.tenantId, "agent") };
 }
 const render = async (u: TestTenant, sp: Record<string, string> = {}) => { asUser(u); return html(await BillingPage({ searchParams: Promise.resolve(sp) })); };

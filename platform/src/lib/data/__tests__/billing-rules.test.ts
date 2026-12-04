@@ -5,20 +5,34 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { DataValidationError } from "../errors";
 import {
-  REGIMES_FISICA, REGIMES_MORAL, rfcDateValid, PLAN_AI_CAPS, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS, hasLiveSubscription, planAiCap, validateBillingPatch, validateOfferAmount, validateTaxInfo,
+  REGIMES_FISICA, REGIMES_MORAL, rfcDateValid, PLAN_UIA, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS, TOKENS_PER_UIA_GUARD, UIA_PACK, hasLiveSubscription, isPlan, planAiCap, planPatch, uiaRemaining, validateBillingPatch, validateOfferAmount, validateTaxInfo,
 } from "../rules";
 import { SUBSCRIPTION_STATUSES } from "../types";
 
-describe("planAiCap", () => {
-  it("free keeps the backend's new-tenant cap; paid plans use the constants unless an env override is a valid whole number", () => {
-    expect(planAiCap("free", "supabase", {})).toBe(SUPABASE_FREE_TOKEN_CAP);
-    expect(planAiCap("free", "sqlite", {})).toBe(TENANT_DEFAULTS.aiMonthlyTokenCap);
-    expect(planAiCap("pro", "supabase", {})).toBe(PLAN_AI_CAPS.pro);
-    expect(planAiCap("business", "supabase", {})).toBe(PLAN_AI_CAPS.business);
-    expect(planAiCap("pro", "supabase", { AI_CAP_PRO: "4500000" })).toBe(4_500_000);
-    expect(planAiCap("business", "sqlite", { AI_CAP_BUSINESS: "20000000" })).toBe(20_000_000);
-    for (const bad of ["", "abc", "-5", "0", "1.5", "2000000000"]) expect(planAiCap("pro", "supabase", { AI_CAP_PRO: bad }), bad).toBe(PLAN_AI_CAPS.pro);
-    expect(PLAN_AI_CAPS.business).toBeGreaterThan(PLAN_AI_CAPS.pro);
+describe("plans, UIA and the hidden token guard", () => {
+  it("UIA per plan match the owner's decision (1 UIA = 1 answer) and the pack is 4,000 UIA for $490 + IVA", () => {
+    expect(PLAN_UIA).toEqual({ free: 0, basic: 4_000, pro: 12_000, business: 40_000 });
+    expect(UIA_PACK).toEqual({ units: 4_000, priceMxn: 490 });
+  });
+  it("free keeps the backend's new-tenant token cap; paid plans get UIA x TOKENS_PER_UIA_GUARD", () => {
+    expect(planAiCap("free", "supabase")).toBe(SUPABASE_FREE_TOKEN_CAP);
+    expect(planAiCap("free", "sqlite")).toBe(TENANT_DEFAULTS.aiMonthlyTokenCap);
+    expect(planAiCap("basic", "supabase")).toBe(4_000 * TOKENS_PER_UIA_GUARD);
+    expect(planAiCap("pro", "sqlite")).toBe(12_000 * TOKENS_PER_UIA_GUARD);
+    expect(planAiCap("business", "supabase")).toBe(40_000 * TOKENS_PER_UIA_GUARD);
+    expect(planPatch("pro", "supabase")).toEqual({ plan: "pro", aiMonthlyUia: 12_000, aiMonthlyTokenCap: 12_000 * TOKENS_PER_UIA_GUARD });
+    expect(planPatch("free", "sqlite")).toEqual({ plan: "free", aiMonthlyUia: 0, aiMonthlyTokenCap: TENANT_DEFAULTS.aiMonthlyTokenCap });
+  });
+  it("isPlan accepts only the four plans", () => {
+    for (const p of ["free", "basic", "pro", "business"]) expect(isPlan(p)).toBe(true);
+    for (const p of ["", "Pro", "enterprise", null, 1]) expect(isPlan(p)).toBe(false);
+  });
+  it("uiaRemaining = unused monthly UIA + pack balance, never negative", () => {
+    expect(uiaRemaining(4_000, 1_000, 0)).toBe(3_000);
+    expect(uiaRemaining(4_000, 5_000, 4_000)).toBe(4_000); // overflow is counted in pack_used, not subtracted twice
+    expect(uiaRemaining(0, 0, 0)).toBe(0);
+    expect(uiaRemaining(0, 10, 250)).toBe(250);
+    expect(uiaRemaining(-5, Number.NaN, -3)).toBe(0);
   });
 });
 

@@ -34,7 +34,7 @@ let serial = 0;
 const bigId = () => ++serial;
 
 export const SCHEMA: Record<string, Spec> = {
-  tenants: { tenant: false, unique: [pk("tenants", ["id"]), uq("tenants", ["slug"])], defaults: () => ({ id: randomUUID(), plan: "free", status: "active", ai_monthly_token_cap: 300000, created_at: now() }) },
+  tenants: { tenant: false, unique: [pk("tenants", ["id"]), uq("tenants", ["slug"])], defaults: () => ({ id: randomUUID(), plan: "free", status: "active", ai_monthly_token_cap: 300000, ai_monthly_uia: 0, created_at: now() }) },
   tenant_members: { tenant: true, unique: [pk("tenant_members", ["tenant_id", "user_id"])], defaults: () => ({ created_at: now() }) },
   platform_admins: { tenant: false, unique: [pk("platform_admins", ["user_id"])], defaults: () => ({ created_at: now() }) },
   sales_leads: { tenant: false, unique: [pk("sales_leads", ["id"])], defaults: () => { const t = now(); return { id: randomUUID(), created_at: t, updated_at: t, company: "", phone: "", company_size: "", plan: "", message: "", locale: "es", status: "new" }; } },
@@ -88,7 +88,12 @@ export const SCHEMA: Record<string, Spec> = {
     defaults: () => ({ id: randomUUID(), agent_user_id: null, meta: {}, provider_message_id: null, created_at: now() }),
     refs: [{ cols: ["tenant_id", "conversation_id"], table: "conversations", to: ["tenant_id", "id"] }],
   },
-  ai_usage: { tenant: true, unique: [pk("ai_usage", ["tenant_id", "period"])], defaults: () => ({ requests: 0, input_tokens: 0, output_tokens: 0, updated_at: now() }) },
+  ai_usage: { tenant: true, unique: [pk("ai_usage", ["tenant_id", "period"])], defaults: () => ({ requests: 0, input_tokens: 0, output_tokens: 0, pack_used: 0, updated_at: now() }) },
+  // 20261204120000_uia_plans.sql: ref unique across tenants where not null.
+  tenant_uia_packs: {
+    tenant: true, unique: [pk("tenant_uia_packs", ["id"]), { name: "tenant_uia_packs_ref_key", cols: ["ref"], where: (r) => r.ref != null }],
+    defaults: () => ({ id: randomUUID(), ref: null, created_by: null, created_at: now() }),
+  },
   ai_usage_models: { tenant: true, unique: [pk("ai_usage_models", ["tenant_id", "period", "model"])], defaults: () => ({ requests: 0, input_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, output_tokens: 0, updated_at: now() }) },
   // Platform-level price list (no tenant). Seeded in the FakeSupabase constructor like the migration does.
   ai_model_prices: { tenant: false, unique: [pk("ai_model_prices", ["model"])], defaults: () => ({ label: "", updated_at: now(), updated_by: null }) },
@@ -417,7 +422,7 @@ const RPCS: Record<string, (db: FakeSupabase, a: Row) => unknown> = {
     const last = new Map<string, string>();
     for (const c of convs) { const v = new Date(String(c.last_message_at)).toISOString(); const k = String(c.tenant_id); if (!last.has(k) || v > last.get(k)!) last.set(k, v); }
     return {
-      tenants: { total: tenants.length, active: by("status", "active"), suspended: by("status", "suspended"), deleted: by("status", "deleted"), free: by("plan", "free"), pro: by("plan", "pro"), business: by("plan", "business") },
+      tenants: { total: tenants.length, active: by("status", "active"), suspended: by("status", "suspended"), deleted: by("status", "deleted"), free: by("plan", "free"), basic: by("plan", "basic"), pro: by("plan", "pro"), business: by("plan", "business") },
       by_day: dayList.map((day) => ({ day, count: convs.filter((c) => dayOf(c.created_at) === day).length })),
       waiting: {
         total: waiting.length, urgent: urgent.length, urgent_tenants: new Set(urgent.map((c) => c.tenant_id)).size,
@@ -457,11 +462,33 @@ const RPCS: Record<string, (db: FakeSupabase, a: Row) => unknown> = {
     const tid = requireTenant(a);
     const rows = db.tables.ai_usage;
     let r = rows.find((x) => x.tenant_id === tid && x.period === a.p_period);
-    if (!r) { r = { tenant_id: tid, period: a.p_period, requests: 0, input_tokens: 0, output_tokens: 0, updated_at: now() }; rows.push(r); db.checkConstraints("ai_usage", rows); }
+    if (!r) { r = { tenant_id: tid, period: a.p_period, requests: 0, input_tokens: 0, output_tokens: 0, pack_used: 0, updated_at: now() }; rows.push(r); db.checkConstraints("ai_usage", rows); }
     r.requests = Number(r.requests) + Math.max(0, Number(a.p_requests ?? 0));
     r.input_tokens = Number(r.input_tokens) + Math.max(0, Number(a.p_input_tokens ?? 0));
     r.output_tokens = Number(r.output_tokens) + Math.max(0, Number(a.p_output_tokens ?? 0));
     return { requests: r.requests, input_tokens: r.input_tokens, output_tokens: r.output_tokens };
+  },
+  // Mirror 20261204120000_uia_plans.sql.
+  uia_mark_pack_used(db, a) {
+    const tid = requireTenant(a);
+    if (a.p_period == null) throw new Fail(err("22004", "tenant_and_period_required"));
+    const t = db.tables.tenants.find((x) => x.id === tid);
+    const r = db.tables.ai_usage.find((x) => x.tenant_id === tid && x.period === a.p_period);
+    if (!t || !r) return { pack_used: 0 };
+    r.pack_used = Math.max(Number(r.pack_used ?? 0), Number(r.requests) - Number(t.ai_monthly_uia ?? 0));
+    return { pack_used: r.pack_used };
+  },
+  uia_status(db, a) {
+    const tid = requireTenant(a);
+    if (a.p_period == null) throw new Fail(err("22004", "tenant_and_period_required"));
+    const sum = (rs: Row[], k: string) => rs.reduce((n, x) => n + Number(x[k] ?? 0), 0);
+    const mine = db.tables.ai_usage.filter((x) => x.tenant_id === tid);
+    return {
+      allowance: Number(db.tables.tenants.find((x) => x.id === tid)?.ai_monthly_uia ?? 0),
+      used: Number(mine.find((x) => x.period === a.p_period)?.requests ?? 0),
+      packs_total: sum(db.tables.tenant_uia_packs.filter((x) => x.tenant_id === tid), "units"),
+      packs_used: sum(mine, "pack_used"),
+    };
   },
   // Mirrors 20261130120000_ai_usage_models.sql.
   usage_add_model(db, a) {

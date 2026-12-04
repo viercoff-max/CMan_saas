@@ -1,7 +1,9 @@
 // Audit log, AI usage, engine limiter and login/rate-limit counters (SQLite).
 import { newId, nowIso } from "../../ids";
-import { nonNeg, normalizeModel, splitInput, tokensRemaining, usagePeriod } from "../rules";
-import type { AuditQuery, AuditRepo, LimiterRepo, ModelUsageRow, RateLimitsRepo, UsageRepo, UsageRow } from "../types";
+import { nonNeg, normalizeModel, splitInput, tokensRemaining, uiaRemaining, usagePeriod } from "../rules";
+import type { AuditQuery, AuditRepo, LimiterRepo, ModelUsageRow, RateLimitsRepo, UiaStatus, UsageRepo, UsageRow } from "../types";
+import { DataValidationError } from "../errors";
+import { sqliteIso } from "./people";
 import { db, type Row } from "./conn";
 
 function auditWhere(tenantId: string, q: AuditQuery = {}): { sql: string; args: string[] } {
@@ -65,6 +67,9 @@ export const usage: UsageRepo = {
            updated_at = excluded.updated_at`
       ).run(tenantId, period, model, nonNeg(v.requests ?? 1), c.input, c.cacheWrite, c.cacheRead, nonNeg(v.outputTokens), nowIso());
     }
+    // Answers past the month's UIA are paid with packs: pack_used = max(pack_used, requests - allowance).
+    db().prepare(`UPDATE ai_usage SET pack_used = MAX(pack_used, requests - COALESCE((SELECT ai_monthly_uia FROM tenants WHERE id = ?), 0))
+      WHERE tenant_id = ? AND period = ?`).run(tenantId, tenantId, period);
     return readUsage(tenantId, period);
   },
   async get(tenantId, period = usagePeriod()) { return readUsage(tenantId, period); },
@@ -78,10 +83,36 @@ export const usage: UsageRepo = {
     const t = db().prepare("SELECT ai_monthly_token_cap, status FROM tenants WHERE id = ?").get(tenantId) as Row | undefined;
     if (!t) return 0; // unknown tenant: no budget (fail closed)
     if (String(t.status ?? "active") !== "active") return 0; // L1: suspended / deleted tenants spend nothing
+    if (uiaStatus(tenantId, now).remaining <= 0) return 0; // no AI units left (the cap customers see)
     const u = readUsage(tenantId, usagePeriod(now));
     return tokensRemaining(t.ai_monthly_token_cap, u.inputTokens, u.outputTokens);
   },
+  async uia(tenantId, now = new Date()) { return uiaStatus(tenantId, now); },
+  async addUiaPack(tenantId, p, at = new Date()) {
+    const units = Number(p.units);
+    if (!Number.isInteger(units) || units < 1 || units > 1_000_000 || (p.source !== "purchase" && p.source !== "grant")) throw new DataValidationError("pack");
+    const ref = p.ref == null ? null : String(p.ref).slice(0, 120);
+    if (ref !== null && !ref) throw new DataValidationError("ref");
+    const r = db().prepare(`INSERT INTO tenant_uia_packs (id, tenant_id, units, source, ref, created_by, created_at) VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT DO NOTHING`).run(newId(), tenantId, units, p.source, ref, p.createdBy ?? null, at.toISOString());
+    return { added: Number(r.changes) === 1 };
+  },
+  async uiaPacks(tenantId) {
+    return (db().prepare("SELECT id, units, source, created_at FROM tenant_uia_packs WHERE tenant_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50").all(tenantId) as Row[])
+      .map((r) => ({ id: String(r.id), units: Number(r.units), source: r.source === "purchase" ? "purchase" as const : "grant" as const, createdAt: sqliteIso(r.created_at) }));
+  },
 };
+
+function uiaStatus(tenantId: string, now: Date): UiaStatus {
+  const d = db();
+  const t = d.prepare("SELECT ai_monthly_uia FROM tenants WHERE id = ?").get(tenantId) as Row | undefined;
+  const allowance = nonNeg(t?.ai_monthly_uia);
+  const used = readUsage(tenantId, usagePeriod(now)).requests;
+  const bought = Number((d.prepare("SELECT COALESCE(SUM(units), 0) n FROM tenant_uia_packs WHERE tenant_id = ?").get(tenantId) as Row).n);
+  const spent = Number((d.prepare("SELECT COALESCE(SUM(pack_used), 0) n FROM ai_usage WHERE tenant_id = ?").get(tenantId) as Row).n);
+  const packBalance = Math.max(0, bought - spent);
+  return { allowance, used, packBalance, remaining: uiaRemaining(allowance, used, packBalance) };
+}
 
 const count = (sql: string, ...args: (string | number)[]) =>
   Number((db().prepare(sql).get(...args) as { n: number } | undefined)?.n ?? 0);

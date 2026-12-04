@@ -122,15 +122,15 @@ export function mapBrand(tenantId: string, r: Row): BrandSettings {
 }
 
 // ---------------------------------------------------------------- tenants
-export const TENANT_COLUMNS = "id, name, slug, plan, status, ai_monthly_token_cap, created_at";
-const PLANS: readonly string[] = ["free", "pro", "business"];
+export const TENANT_COLUMNS = "id, name, slug, plan, status, ai_monthly_token_cap, ai_monthly_uia, created_at";
+const PLANS: readonly string[] = ["free", "basic", "pro", "business"];
 const STATUSES: readonly string[] = ["active", "suspended", "deleted"];
 export function mapTenant(r: Row): TenantInfo {
   return {
     id: r.id as string, name: String(r.name ?? ""), slug: String(r.slug ?? ""),
     plan: (PLANS.includes(String(r.plan)) ? r.plan : "free") as TenantPlan,
     status: (STATUSES.includes(String(r.status)) ? r.status : "active") as TenantStatus,
-    aiMonthlyTokenCap: Number(r.ai_monthly_token_cap ?? 0), createdAt: isoOr(r.created_at),
+    aiMonthlyTokenCap: Number(r.ai_monthly_token_cap ?? 0), aiMonthlyUia: Number(r.ai_monthly_uia ?? 0), createdAt: isoOr(r.created_at),
   };
 }
 export function mapTenantOverview(r: Row): TenantOverview {

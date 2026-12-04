@@ -12,7 +12,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return publicMetadata({ title: c.metaTitle, description: c.metaDescription });
 }
 
-const PLANS = new Set(["free", "pro", "business"]);
+const PLANS = new Set(["free", "basic", "pro", "business"]);
 
 export default async function ContactPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const locale = await getLocale();

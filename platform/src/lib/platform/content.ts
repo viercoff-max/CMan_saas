@@ -6,6 +6,8 @@
 import type { Locale } from "../i18n-shared";
 import { LEGAL_FIELD_LABEL, PLATFORM_BRAND, type LegalField } from "./brand";
 import { availableChannels, channelChips, comingSoonChannels, listNames, type PublicChannel } from "./channels";
+import { PLAN_UIA } from "../data/rules";
+import type { TenantPlan } from "../data/types";
 
 export interface LegalSection { h: string; p: string[] }
 export interface LegalDoc { title: string; description: string; intro: string; sections: LegalSection[] }
@@ -284,10 +286,8 @@ export const landing = {
 // ---------------- pricing ----------------
 // Single plan source for /precios and "Plan y uso". Prices are monthly in MXN before IVA. 1 UIA (unidad de IA) = 1
 // answer from the AI assistant (Haiku). Gratis has no AI: it answers with an options menu the business builds.
-export type PlanId = "free" | "basic" | "pro" | "business";
+export type PlanId = TenantPlan;
 export type PricingPlan = { id: PlanId; name: string; for: string; price: number; uia: number | null; volume: string; items: string[]; missing: string[]; cta: string };
-export const PLAN_UIA = { free: 0, basic: 4_000, pro: 12_000, business: 40_000 } as const;
-export const UIA_PACK = { units: 4_000, price: 490 } as const;
 
 export const pricing = {
   es: {

@@ -21,13 +21,15 @@ export type DataBackend = "sqlite" | "supabase";
 export const AUDIT_GLOBAL_TENANT = "system";
 
 // ---------------- tenants / members / users ----------------
-export type TenantPlan = "free" | "pro" | "business";
+export type TenantPlan = "free" | "basic" | "pro" | "business";
 export type TenantStatus = "active" | "suspended" | "deleted";
 /** Public tenant record (Supabase: public.tenants; SQLite: tenants, where slug falls back to the id). */
 export interface TenantInfo {
   id: string; name: string; slug: string; plan: TenantPlan; status: TenantStatus;
-  /** Monthly AI token budget (input + output tokens). */
+  /** Monthly AI token budget (input + output tokens): a hidden abuse guard; customers see UIA. */
   aiMonthlyTokenCap: number;
+  /** AI units (UIA) included per month: 1 UIA = 1 answer from the assistant (rules.ts PLAN_UIA). */
+  aiMonthlyUia: number;
   createdAt: string;
 }
 /** One row of the platform-admin tenant list: the tenant plus this month's counts. */
@@ -122,7 +124,7 @@ export interface PlatformAdminRow { userId: string; name: string; email: string;
 // ---------------- platform console (owner of the platform only) ----------------
 /** Counts only: never message text, customer names or contact data. */
 export interface PlatformStats {
-  tenants: { total: number; active: number; suspended: number; deleted: number; free: number; pro: number; business: number };
+  tenants: { total: number; active: number; suspended: number; deleted: number; free: number; basic: number; pro: number; business: number };
   /** Non-simulator conversations CREATED per UTC day, oldest first, zero-filled, `days` entries ending today. */
   byDay: { day: string; count: number }[];
   /** Conversations waiting for a person (status needs_human); urgent = safety / legal escalations among them. */
@@ -138,7 +140,7 @@ export interface PlatformStats {
   activity: { tenantId: string; lastMessageAt: string }[];
 }
 export interface PlatformStatsQuery { now?: Date; days?: number; /** One tenant only (tenant detail page). */ tenantId?: string }
-export interface PlatformTenantPatch { status?: "active" | "suspended"; plan?: TenantPlan; aiMonthlyTokenCap?: number }
+export interface PlatformTenantPatch { status?: "active" | "suspended"; plan?: TenantPlan; aiMonthlyTokenCap?: number; aiMonthlyUia?: number }
 export interface LegalHoldRow { tenantId: string; conversationId: string; channel: string; reason: string | null; createdAt: string }
 export interface PlatformAuditRow { tenantId: string | null; actor: string; action: string; detail: string; createdAt: string }
 export interface PlatformAuditQuery {
@@ -455,7 +457,19 @@ export interface UsageRepo {
    * never negative. 0 when the tenant does not exist or is not active (fail closed; L1).
    */
   remaining(tenantId: string, now?: Date): Promise<number>;
+  /**
+   * AI units (UIA) of the month of `now`: allowance = tenants.aiMonthlyUia, used = ai_usage.requests, packs = units bought or
+   * granted (tenant_uia_packs) minus the answers already paid with them (sum of ai_usage.pack_used). `remaining` is
+   * max(0, allowance - used) + max(0, packBalance). remaining() above returns 0 when this is 0 (the cap customers see).
+   */
+  uia(tenantId: string, now?: Date): Promise<UiaStatus>;
+  /** Adds a pack. `ref` (payment id) is unique across tenants: a second add with the same ref returns {added: false}. */
+  addUiaPack(tenantId: string, p: { units: number; source: "purchase" | "grant"; ref?: string | null; createdBy?: string | null }, at?: Date): Promise<{ added: boolean }>;
+  /** This tenant's packs, newest first (max 50). */
+  uiaPacks(tenantId: string): Promise<UiaPack[]>;
 }
+export interface UiaStatus { allowance: number; used: number; packBalance: number; remaining: number }
+export interface UiaPack { id: string; units: number; source: "purchase" | "grant"; createdAt: string }
 
 // ---------------- abuse limits ----------------
 /** Engine lookup / inbound limiter storage. Times are epoch ms. Hashes only (never raw order numbers or emails). */
@@ -505,7 +519,7 @@ export interface RetentionRepo {
 
 // ---------------- sales contact requests (platform-level) ----------------
 export type LeadCompanySize = "" | "small" | "mid" | "large";
-export type LeadPlan = "" | "free" | "pro" | "business";
+export type LeadPlan = "" | "free" | "basic" | "pro" | "business";
 export type LeadStatus = "new" | "contacted" | "closed";
 export interface SalesLeadInput {
   name: string; company: string; email: string; phone: string; companySize: LeadCompanySize; plan: LeadPlan; message: string; locale: "es" | "en";

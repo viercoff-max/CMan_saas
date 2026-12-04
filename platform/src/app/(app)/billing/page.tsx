@@ -1,4 +1,4 @@
-// Plan y uso (every member can view): plan, this month's AI usage against the cap, conversations, team size and
+// Plan y uso (every member can view): plan, this month's AI units (UIA) and pack balance, conversations, team size and
 // the plans table. The plans (names, descriptions, what they include, "Contactar con un agente de ventas") come from
 // the SAME source as the public /precios page (lib/platform/content.ts `pricing`), so both always say the same thing.
 // Billing OFF (no STRIPE_SECRET_KEY): the screen as before, with no payment buttons. Billing ON: Pro shows its Stripe
@@ -84,8 +84,9 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
             </div>
             <Meter percent={u.ai.percent} label={t("ai.meter")} valueText={aiText} tone={u.ai.overCap || u.ai.noCap ? "bad" : "brand"} />
             {!u.ai.noCap && (
-              <p className="mt-2 text-xs text-muted">{t("ai.detail", { used: num(u.ai.used), cap: num(u.ai.cap), remaining: num(u.ai.remaining) })}</p>
+              <p className="mt-2 text-xs text-muted" data-testid="uia-detail">{t("ai.detail", { used: num(Math.min(u.ai.used, u.ai.cap)), cap: num(u.ai.cap), remaining: num(u.ai.remaining) })}</p>
             )}
+            {u.ai.packBalance > 0 && <p className="mt-1 text-xs text-ink" data-testid="uia-packs">{t("ai.pack", { n: num(u.ai.packBalance) })}</p>}
             <p className={`mt-1 text-xs ${u.ai.overCap || u.ai.noCap ? "text-danger" : "text-muted"}`} role={u.ai.overCap ? "status" : undefined}>
               {u.ai.noCap ? t("ai.none") : u.ai.overCap ? t("ai.over", { date: renews }) : t("ai.hint")}
             </p>
@@ -129,7 +130,7 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
       )}
 
       <h2 className="mb-3 text-base font-semibold text-ink">{t("plans")}</h2>
-      <ul className="grid gap-4 md:grid-cols-3">
+      <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {pc.plans.map((p) => {
           const mine = (p.id as TenantPlan) === u.plan;
           const showProPrice = view.enabled && p.id === "pro" && !!view.proPrice;
@@ -141,6 +142,10 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
                 {mine && <Badge tone="info">{t("plan.yours")}</Badge>}
               </div>
               <p className="mt-1 text-sm text-muted">{p.for}</p>
+              <p className="mt-3 text-sm text-ink" data-testid={`plan-price-${p.id}`}>
+                <strong className="text-lg">{p.price === 0 ? pc.freePrice : `$${num(p.price)}`}</strong> {pc.perMonth}{p.price > 0 && <> {pc.plusTax}</>}
+              </p>
+              <p className="mt-1 font-mono text-sm text-ink">{p.uia === null ? pc.noAi : `${num(p.uia)} ${pc.uiaUnit}`}</p>
               {showProPrice && view.proPrice && <p className="mt-2 text-base font-semibold text-ink" data-testid="pro-price">{priceLine(view.proPrice, locale)}</p>}
               <ul className="mt-4 flex-1 space-y-2 text-sm text-ink">
                 {p.items.map((i) => <li key={i} className="flex gap-2"><span aria-hidden className="text-brand">✓</span>{i}</li>)}

@@ -1,32 +1,35 @@
 // Pure math for "Plan y uso" and the dashboard "Uso de IA del mes" KPI (tested in __tests__/usage.test.ts).
-// Tokens = input + output of the UTC calendar month (same as usage.remaining in the data layer).
+// Measured in UIA (1 UIA = 1 answer from the assistant), the same numbers usage.uia() returns in the data layer.
 import { isDemoConversation } from "../inbox/kinds";
 
 export interface UsageMeter {
+  /** UIA (answers) used this month. */
   used: number;
+  /** The plan's monthly UIA. */
   cap: number;
-  /** 0..100, rounded down (never overstates headroom). 100 when the cap is 0 or exceeded. */
+  /** 0..100 of the monthly UIA, rounded down (never overstates headroom). 100 when there are none or they ran out. */
   percent: number;
-  /** cap - used, never negative. */
+  /** Unused monthly UIA + pack balance, never negative. */
   remaining: number;
   overCap: boolean;
   /** No monthly AI budget at all (cap 0). */
   noCap: boolean;
+  /** UIA left in purchased or gifted packs (they do not expire). */
+  packBalance: number;
 }
 
 const n = (v: unknown) => Math.max(0, Math.floor(Number(v) || 0));
 
-export function usageMeter(cap: unknown, inputTokens: unknown, outputTokens: unknown): UsageMeter {
-  const c = n(cap);
-  const used = n(inputTokens) + n(outputTokens);
-  if (c === 0) return { used, cap: 0, percent: 100, remaining: 0, overCap: used > 0, noCap: true };
-  return {
-    used, cap: c,
-    percent: Math.min(100, Math.floor((used / c) * 100)),
-    remaining: Math.max(0, c - used),
-    overCap: used >= c,
-    noCap: false,
-  };
+/**
+ * UIA meter: the bar is the plan's monthly UIA; `remaining` also counts pack UIA, which are spent only after the
+ * monthly ones run out. noCap = no monthly UIA and no pack (Gratis); overCap = nothing left at all.
+ */
+export function uiaMeter(s: { allowance: unknown; used: unknown; packBalance: unknown }): UsageMeter {
+  const cap = n(s.allowance), used = n(s.used), packBalance = n(s.packBalance);
+  const remaining = Math.max(0, cap - used) + packBalance;
+  if (cap === 0 && packBalance === 0) return { used, cap: 0, percent: 100, remaining: 0, overCap: used > 0, noCap: true, packBalance: 0 };
+  const percent = cap === 0 ? 100 : Math.min(100, Math.floor((Math.min(used, cap) / cap) * 100));
+  return { used, cap, percent, remaining, overCap: remaining === 0, noCap: false, packBalance };
 }
 
 /** The monthly budget renews on the 1st of next month, 00:00 UTC. */

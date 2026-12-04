@@ -47,8 +47,8 @@ vi.mock("@/lib/security/rate-limit", () => ({
 }));
 
 const TENANTS: TenantOverview[] = [
-  { id: "t-a", name: "Panadería Uno", slug: "panaderia-uno", plan: "pro", status: "active", aiMonthlyTokenCap: 100_000, createdAt: "2026-10-01T00:00:00Z", members: 3, conversationsThisMonth: 12, connectedChannels: 1, aiTokensThisMonth: 42_000 },
-  { id: "t-b", name: "Taller Dos", slug: "taller-dos", plan: "free", status: "suspended", aiMonthlyTokenCap: 10_000, createdAt: "2026-11-02T00:00:00Z", members: 1, conversationsThisMonth: 0, connectedChannels: 0, aiTokensThisMonth: 10_500 },
+  { id: "t-a", name: "Panadería Uno", slug: "panaderia-uno", plan: "pro", status: "active", aiMonthlyTokenCap: 100_000, aiMonthlyUia: 12_000, createdAt: "2026-10-01T00:00:00Z", members: 3, conversationsThisMonth: 12, connectedChannels: 1, aiTokensThisMonth: 42_000 },
+  { id: "t-b", name: "Taller Dos", slug: "taller-dos", plan: "free", status: "suspended", aiMonthlyTokenCap: 10_000, aiMonthlyUia: 0, createdAt: "2026-11-02T00:00:00Z", members: 1, conversationsThisMonth: 0, connectedChannels: 0, aiTokensThisMonth: 10_500 },
 ];
 
 vi.mock("@/lib/data", () => ({

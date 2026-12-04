@@ -8,13 +8,13 @@ import { billingConfig, billingEnabled, businessProductId, stripeMode } from "..
 import { DataValidationError } from "../data/errors";
 import {
   AUDIT_GLOBAL_TENANT, LEGAL_HOLD_LIFT_REASONS, type BillingOffer, type LeadStatus, type LegalHoldRow, type Member, type ModelPrice, type PlatformAdminRow,
-  type PlatformAuditRow, type PlatformStats, type SalesLead, type SubscriptionStatus, type TaxInfo, type TenantBilling, type TenantInfo, type TenantOverview, type TenantPlan,
+  type PlatformAuditRow, type PlatformStats, type SalesLead, type SubscriptionStatus, type TaxInfo, type TenantBilling, type TenantInfo, type TenantOverview, type UiaPack, type UiaStatus,
 } from "../data/types";
 import { hashKey, hit } from "../security/rate-limit";
 import { platformDailyCap } from "../engine/spend";
 import { deleteDemoBusiness } from "../demo/business";
 import { legalHoldMaskDays, outboxRetentionDays, retentionDays, salesLeadRetentionDays } from "../retention";
-import { hasLiveSubscription, isLeadStatus, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS, validateModelPrice } from "../data/rules";
+import { hasLiveSubscription, isLeadStatus, isPlan, planPatch, SUPABASE_FREE_TOKEN_CAP, TENANT_DEFAULTS, validateModelPrice } from "../data/rules";
 import { selectProvider, type Provider } from "../engine/llm";
 import { aiPercent, parsePlatformQuery, recordPlatformView, requirePlatformAdmin, type PlatformAdmin } from "./admin";
 import { buildPriceBook, costOf, forecast, newestPriceDate, priceMonth, projectMonth, type Forecast, type MonthCost, type PriceBook } from "./ai-cost";
@@ -34,7 +34,7 @@ export const parseFilter = (v: unknown): TenantFilter =>
   (TENANT_FILTERS as readonly string[]).includes(String(v)) ? (v as TenantFilter) : "all";
 
 /** `?plan=` of the businesses list: a plan, or "all" (any other value = all). */
-export const PLAN_FILTERS = ["all", "free", "pro", "business"] as const;
+export const PLAN_FILTERS = ["all", "free", "basic", "pro", "business"] as const;
 export type PlanFilter = (typeof PLAN_FILTERS)[number];
 export const parsePlan = (v: unknown): PlanFilter => (typeof v === "string" && (PLAN_FILTERS as readonly string[]).includes(v) ? (v as PlanFilter) : "all");
 
@@ -244,6 +244,10 @@ export interface TenantDetailView {
   admin: PlatformAdmin; tenant: TenantRow; stats: PlatformStats; members: Pick<Member, "role" | "name" | "email">[];
   channels: { channel: string; status: string }[]; holds: LegalHoldRow[]; log: PlatformAuditRow[];
   costMonth: number;
+  /** This business's UIA this month: plan allowance, used, pack balance, total left (null: could not be read). */
+  uia: UiaStatus | null;
+  /** This business's UIA packs, newest first (bought or granted; no payment data). */
+  packs: UiaPack[];
   /** This business's usage of the current month by model, priced (null: could not be read). Only this tenant's rows. */
   ai: AiView | null;
   /** Subscription, quote and fiscal data of this business. null while Stripe is not configured. */
@@ -276,15 +280,17 @@ export async function loadTenantDetail(tenantId: string, now = new Date()): Prom
   const tenant = rows.find((r) => r.id === base.id);
   if (!tenant) return null;
   const [billing, planLocked] = await Promise.all([loadTenantBilling(tenant.id), isPlanLocked(tenant.id)]);
-  const [stats, members, holds, log, ai] = await Promise.all([
+  const [stats, members, holds, log, ai, uia, packs] = await Promise.all([
     data.platform.stats({ now, days: 14, tenantId: tenant.id }),
     data.members.list(tenant.id).catch(() => [] as Member[]),
     data.platform.legalHolds({ tenantId: tenant.id }),
     data.platform.audit({ prefixes: ["platform.", "demo.", "privacy."], tenantId: tenant.id, limit: 30 }),
     loadAi(now, 1, tenant.id),
+    safe(() => data.usage.uia(tenant.id, now)),
+    safe(() => data.usage.uiaPacks(tenant.id)).then((x) => x ?? []),
   ]);
   return {
-    admin, tenant, stats, holds, log, ai, billing, planLocked,
+    admin, tenant, stats, holds, log, ai, billing, planLocked, uia, packs,
     // The owner's contact is the platform's own customer record (not an end customer's data).
     members: members.map((m) => ({ role: m.role, name: m.name, email: m.role === "owner" ? m.email : "" })),
     channels: stats.channels.map(({ channel, status }) => ({ channel, status })),
@@ -451,7 +457,7 @@ export async function reactivateTenant(tenantId: string): Promise<ActionResult> 
 export async function changePlan(tenantId: string, plan: string, reason: string): Promise<ActionResult> {
   const admin = await guard();
   if (!admin) return { ok: false, error: "rate_limited" };
-  if (!isOne(["free", "pro", "business"] as const, plan) || !isOne(CHANGE_REASONS, reason)) return { ok: false, error: "invalid" };
+  if (!isPlan(plan) || !isOne(CHANGE_REASONS, reason)) return { ok: false, error: "invalid" };
   const before = await getData().tenants.get(tenantId).catch(() => null);
   if (!before) return { ok: false, error: "not_found" };
   // A live Stripe subscription controls the plan (the webhook sets it): "Este plan lo controla Stripe".
@@ -459,7 +465,8 @@ export async function changePlan(tenantId: string, plan: string, reason: string)
   let sub: TenantBilling | null = null;
   try { sub = await getData().billing.get(before.id); } catch { return { ok: false, error: "failed" }; }
   if (hasLiveSubscription(sub?.status)) return { ok: false, error: "stripe_controlled" };
-  return update(before.id, { plan: plan as TenantPlan }, admin, "platform.tenant.plan", `${before.plan}>${plan} ${reason}`);
+  // The plan brings its monthly UIA and its token guard (rules.ts planPatch).
+  return update(before.id, planPatch(plan, getData().backend), admin, "platform.tenant.plan", `${before.plan}>${plan} ${reason}`);
 }
 
 export async function setAiCap(tenantId: string, cap: number, reason: string): Promise<ActionResult> {
@@ -469,6 +476,25 @@ export async function setAiCap(tenantId: string, cap: number, reason: string): P
   const before = await getData().tenants.get(tenantId).catch(() => null);
   if (!before) return { ok: false, error: "not_found" };
   return update(before.id, { aiMonthlyTokenCap: cap }, admin, "platform.tenant.ai_cap", `${before.aiMonthlyTokenCap}>${cap} ${reason}`);
+}
+
+/** Most UIA one grant can add (a courtesy, not a plan): 40,000 = one month of Negocio. */
+export const UIA_GRANT_MAX = 40_000;
+
+/** Gives a business extra UIA as a pack that never expires (source "grant"). Audited with the amount and the reason. */
+export async function grantUia(tenantId: string, units: number, reason: string): Promise<ActionResult> {
+  const admin = await guard();
+  if (!admin) return { ok: false, error: "rate_limited" };
+  if (!Number.isInteger(units) || units < 1 || units > UIA_GRANT_MAX || !isOne(CHANGE_REASONS, reason)) return { ok: false, error: "invalid" };
+  const t = await getData().tenants.get(tenantId).catch(() => null);
+  if (!t || t.status === "deleted") return { ok: false, error: "not_found" };
+  try {
+    await getData().usage.addUiaPack(t.id, { units, source: "grant", createdBy: admin.userId });
+  } catch (e) {
+    return { ok: false, error: e instanceof DataValidationError ? "invalid" : "failed" };
+  }
+  await getData().audit.log(t.id, admin.userId, "platform.tenant.uia_grant", `${units} ${reason}`).catch(() => undefined);
+  return { ok: true };
 }
 
 /** Only demo businesses, and never one holding a real conversation under legal hold (demo/business.ts). */
@@ -563,7 +589,7 @@ export async function setModelPrice(p: PriceInput): Promise<ActionResult> {
 // The platform's OWN prospects (people who asked to talk to sales), not a business's customers: the console may show
 // their contact data to platform admins. Status changes and deletions are audited with codes only (never the data).
 /** Sales plan filter: a plan, "none" (no plan of interest) or "all". */
-export const LEAD_PLAN_FILTERS = ["all", "free", "pro", "business", "none"] as const;
+export const LEAD_PLAN_FILTERS = ["all", "free", "basic", "pro", "business", "none"] as const;
 export type LeadPlanFilter = (typeof LEAD_PLAN_FILTERS)[number];
 export const parseLeadPlan = (v: unknown): LeadPlanFilter => (typeof v === "string" && (LEAD_PLAN_FILTERS as readonly string[]).includes(v) ? (v as LeadPlanFilter) : "all");
 

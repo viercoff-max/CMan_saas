@@ -14,7 +14,7 @@ vi.mock("next/cache", async () => (await import("@/e2e/mocks")).cacheMock());
 import { POST } from "@/app/api/webhooks/stripe/route";
 import { newTenant, type TestTenant } from "@/e2e/helpers";
 import { getData } from "@/lib/data";
-import { PLAN_AI_CAPS, TENANT_DEFAULTS } from "@/lib/data/rules";
+import { PLAN_UIA, TENANT_DEFAULTS, planAiCap } from "@/lib/data/rules";
 import { setStripeForTests, STRIPE_API_VERSION } from "../stripe";
 import { enforcePastDueGrace } from "../webhook";
 
@@ -86,7 +86,7 @@ async function sendSub(type: "created" | "updated" | "deleted", sub: Obj, o: { l
 // ---------------------------------------------------------------- fixtures
 interface Biz { t: TestTenant; customer: string }
 async function business(name: string): Promise<Biz> {
-  const t = await newTenant(name);
+  const t = await newTenant(name, { plan: "free" });
   const customer = sid("cus");
   await getData().billing.ensureCustomer(t.tenantId, customer, false);
   return { t, customer };
@@ -348,30 +348,30 @@ describe("subscription lifecycle", () => {
     const b = await business("Pro");
     const subId = sid("sub");
     expect(await sendSub("created", subscription({ id: subId, customer: b.customer }))).toBe(200);
-    expect(await tenantOf(b)).toMatchObject({ plan: "pro", aiMonthlyTokenCap: PLAN_AI_CAPS.pro });
+    expect(await tenantOf(b)).toMatchObject({ plan: "pro", aiMonthlyUia: PLAN_UIA.pro, aiMonthlyTokenCap: planAiCap("pro", "sqlite") });
     expect(await billingOf(b)).toMatchObject({ stripeCustomerId: b.customer, stripeSubscriptionId: subId, plan: "pro", status: "active", priceId: PRO, amount: 29900, currency: "mxn", cancelAtPeriodEnd: false, cancelAt: null, pastDueSince: null });
     expect((await billingOf(b))?.currentPeriodEnd).toBeTruthy();
     expect((await billingOf(b))?.syncedAt).toBeTruthy();
   });
-  it("AI cap on activation = max(current cap, plan cap), also when the plan name is already right; free gets the free cap", async () => {
-    process.env.AI_CAP_PRO = "4200000";
+  it("UIA and AI cap on activation = max(current, plan), also when the plan name is already right; free gets 0 UIA and the free cap", async () => {
+    const PRO_CAP = planAiCap("pro", "sqlite");
     const b = await business("Cap");
     await sendSub("created", subscription({ id: sid("sub"), customer: b.customer }));
-    expect((await tenantOf(b))?.aiMonthlyTokenCap).toBe(4_200_000);
+    expect(await tenantOf(b)).toMatchObject({ aiMonthlyUia: PLAN_UIA.pro, aiMonthlyTokenCap: PRO_CAP });
     // Plan name already pro but the cap was lowered by hand: the next event brings it back up.
     const c = await business("CapLowered");
-    await getData().platform.updateTenant(c.t.tenantId, { plan: "pro", aiMonthlyTokenCap: 100 });
+    await getData().platform.updateTenant(c.t.tenantId, { plan: "pro", aiMonthlyTokenCap: 100, aiMonthlyUia: 5 });
     await sendSub("updated", subscription({ id: sid("sub"), customer: c.customer }));
-    expect((await tenantOf(c))?.aiMonthlyTokenCap).toBe(4_200_000);
+    expect(await tenantOf(c)).toMatchObject({ aiMonthlyUia: PLAN_UIA.pro, aiMonthlyTokenCap: PRO_CAP });
     // A higher manual cap is never lowered.
     const d = await business("CapHigh");
-    await getData().platform.updateTenant(d.t.tenantId, { aiMonthlyTokenCap: 50_000_000 });
+    await getData().platform.updateTenant(d.t.tenantId, { aiMonthlyTokenCap: 500_000_000, aiMonthlyUia: 99_000 });
     const subD = sid("sub");
     await sendSub("created", subscription({ id: subD, customer: d.customer }));
-    expect(await tenantOf(d)).toMatchObject({ plan: "pro", aiMonthlyTokenCap: 50_000_000 });
+    expect(await tenantOf(d)).toMatchObject({ plan: "pro", aiMonthlyUia: 99_000, aiMonthlyTokenCap: 500_000_000 });
     // Downgrade: the free cap, whatever it was.
     await sendSub("deleted", subscription({ id: subD, customer: d.customer, status: "canceled" }));
-    expect(await tenantOf(d)).toMatchObject({ plan: "free", aiMonthlyTokenCap: TENANT_DEFAULTS.aiMonthlyTokenCap });
+    expect(await tenantOf(d)).toMatchObject({ plan: "free", aiMonthlyUia: 0, aiMonthlyTokenCap: TENANT_DEFAULTS.aiMonthlyTokenCap });
   });
   it("trialing counts as the paid plan; incomplete leaves the plan alone", async () => {
     const a = await business("Trial"), c = await business("Incomplete");
@@ -515,7 +515,7 @@ describe("Negocio quote", () => {
     const price = sid("price");
     await getData().billing.createOffer(b.t.tenantId, { amount: 149900, currency: "mxn", stripePriceId: price, createdBy: "admin" });
     await sendSub("created", subscription({ id: sid("sub"), customer: b.customer, price, product: "prod_other", amount: 149900 }));
-    expect(await tenantOf(b)).toMatchObject({ plan: "business", aiMonthlyTokenCap: PLAN_AI_CAPS.business });
+    expect(await tenantOf(b)).toMatchObject({ plan: "business", aiMonthlyUia: PLAN_UIA.business, aiMonthlyTokenCap: planAiCap("business", "sqlite") });
     expect(await billingOf(b)).toMatchObject({ plan: "business", amount: 149900, priceId: price });
     expect(await getData().billing.openOffer(b.t.tenantId)).toBeNull();
     expect(await getData().billing.hasOfferPrice(b.t.tenantId, price)).toBe(true);
@@ -527,7 +527,7 @@ describe("Negocio quote", () => {
     expect((await tenantOf(b))?.plan).toBe("pro");
     await getData().billing.createOffer(b.t.tenantId, { amount: 149900, currency: "mxn", stripePriceId: price, createdBy: "admin" });
     await sendSub("updated", subscription({ id: subId, customer: b.customer, price, product: "prod_other", amount: 149900 }));
-    expect(await tenantOf(b)).toMatchObject({ plan: "business", aiMonthlyTokenCap: PLAN_AI_CAPS.business });
+    expect(await tenantOf(b)).toMatchObject({ plan: "business", aiMonthlyUia: PLAN_UIA.business, aiMonthlyTokenCap: planAiCap("business", "sqlite") });
     expect(await billingOf(b)).toMatchObject({ plan: "business", stripeSubscriptionId: subId, amount: 149900 });
     expect(await getData().billing.openOffer(b.t.tenantId)).toBeNull();
   });

@@ -108,7 +108,7 @@ describe("supabase backend specifics", () => {
     expect(await store.tenants.ensure(slug.toLowerCase(), "otro")).toBe(id);
     expect(await store.tenants.ensure(id, "x")).toBe(id);
     expect(await store.tenants.get(id)).toEqual({
-      id, name: "Mi Tienda", slug: slug.toLowerCase(), plan: "free", status: "active", aiMonthlyTokenCap: 300000, createdAt: expect.any(String),
+      id, name: "Mi Tienda", slug: slug.toLowerCase(), plan: "free", status: "active", aiMonthlyTokenCap: 300000, aiMonthlyUia: 0, createdAt: expect.any(String),
     });
     await expect(store.tenants.ensure("Bad Slug!", "x")).rejects.toBeInstanceOf(DataValidationError);
     await expect(store.tenants.ensure(randomUUID(), "x")).rejects.toBeInstanceOf(DataValidationError);
@@ -251,7 +251,7 @@ describe("tenant scoping of every query the Supabase backend issued", () => {
     // ...and the suite really exercised every tenant-owned table and every cross-tenant path.
     for (const t of TENANT_TABLES) expect(fake.log.some((q) => q.table === t), t).toBe(true);
     for (const c of CROSS_TENANT) expect(fake.log.some(c.match), c.name).toBe(true);
-    for (const fn of ["rate_limit_hit", "usage_add", "conversation_touch", "retention_purge_tenant", "retention_delete_conversations", "platform_tenant_overview", "platform_stats", "platform_lift_legal_hold", "usage_add_model", "platform_ai_usage"])
+    for (const fn of ["rate_limit_hit", "usage_add", "conversation_touch", "retention_purge_tenant", "retention_delete_conversations", "platform_tenant_overview", "platform_stats", "platform_lift_legal_hold", "usage_add_model", "platform_ai_usage", "uia_mark_pack_used", "uia_status"])
       expect(fake.log.some((q) => q.kind === "rpc" && q.table === fn), fn).toBe(true);
   });
 });

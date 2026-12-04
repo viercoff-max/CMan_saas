@@ -177,6 +177,35 @@ modelo) se cotiza con el modelo predeterminado y se marca «estimado».
 - **Fase C:** que cada negocio elija su modelo según su plan.
 - No verificado: la migración en Supabase real, las pantallas en un navegador con datos reales y `*-live.test.ts`.
 
+## Unidades de IA (UIA) y plan Básico (rama `feat/plans-uia-mercadopago`, sin publicar)
+Plan completo: `docs/PLAN-2026-12-04-uia-freemium-google-mercadopago.md`. Esta parte es la 1a.
+- **Solo Haiku:** todas las conversaciones usan `claude-haiku-5-5`. `ANTHROPIC_MODEL` ya no cambia el modelo, salvo con
+  `ALLOW_MODEL_OVERRIDE=1`, que es solo para pruebas locales. `AI_CAP_PRO` y `AI_CAP_BUSINESS` ya no se usan.
+- **UIA:** 1 UIA es 1 respuesta del asistente.
+  - Por mes: Gratis 0, Básico 4,000, Pro 12,000 y Negocio 40,000.
+  - Los paquetes (`tenant_uia_packs`) no vencen y se usan después de las UIA del mes.
+  - Sin UIA, la conversación pasa al equipo.
+  - El tope de tokens queda como protección oculta: 8,000 tokens por UIA del plan.
+- **Pantallas:**
+  - «Plan y uso» muestra las UIA del mes, el saldo de paquetes y los 4 planes con precio y UIA, igual que `/precios`.
+  - El panel muestra «UIA del mes».
+  - En la consola, cambiar de plan aplica sus UIA. **Regalar UIA** agrega un paquete de hasta 40,000 y queda en la
+    auditoría.
+
+**Orden de publicación:**
+1. Aplicar `supabase/migrations/20261204120000_uia_plans.sql` **antes** de desplegar el código. El código llama a
+   `uia_status` y a `uia_mark_pack_used`; sin la migración, la IA queda bloqueada y pasa todo al equipo.
+2. Correr `supabase/tests/uia_plans.sql` en un proyecto o rama de prueba (`npm test` no la corre).
+
+**⚠ Antes de aplicarla:** la migración deja en 0 UIA a todos los negocios en plan Gratis, así que su asistente deja de
+contestar con IA. Pro y Negocio reciben sus UIA. Revisa en qué plan está cada negocio real, por ejemplo Chefman, y
+cámbialo desde la consola si debe seguir con IA.
+
+**Pendiente:**
+- 1b: menú de opciones para Gratis.
+- 2: entrar con Google.
+- 3: Mercado Pago, incluida la tabla `tenant_billing` con `basic`.
+
 ## Suscripciones mensuales con Stripe (rama `feat/stripe-billing`, sin publicar)
 Plan completo: `docs/PLAN-2026-12-01-stripe-suscripciones.md`. **Sin `STRIPE_SECRET_KEY` la plataforma funciona
 exactamente como hoy** («Contactar con un agente de ventas», sin botones de pago); solo Gratis deja de tener el botón de

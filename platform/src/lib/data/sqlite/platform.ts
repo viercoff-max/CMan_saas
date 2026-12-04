@@ -19,7 +19,7 @@ export const platform: PlatformRepo = {
     const d = db();
     const tn = d.prepare(`SELECT COUNT(*) total,
         SUM(status = 'active') active, SUM(status = 'suspended') suspended, SUM(status = 'deleted') deleted,
-        SUM(plan = 'free') free, SUM(plan = 'pro') pro, SUM(plan = 'business') business
+        SUM(plan = 'free') free, SUM(plan = 'basic') basic, SUM(plan = 'pro') pro, SUM(plan = 'business') business
       FROM tenants WHERE (? IS NULL OR id = ?)`).get(t, t) as Row;
     const perDay = new Map((d.prepare(`SELECT substr(created_at, 1, 10) day, COUNT(*) n FROM conversations
         WHERE (? IS NULL OR tenant_id = ?) AND channel <> 'simulator' AND substr(created_at, 1, 10) >= ? GROUP BY 1`)
@@ -41,7 +41,7 @@ export const platform: PlatformRepo = {
         WHERE (? IS NULL OR tenant_id = ?) AND channel <> 'simulator' GROUP BY tenant_id`).all(t, t) as Row[])
       .map((r) => ({ tenantId: String(r.tenant_id), lastMessageAt: sqliteIso(r.last_at) }));
     return {
-      tenants: { total: n(tn.total), active: n(tn.active), suspended: n(tn.suspended), deleted: n(tn.deleted), free: n(tn.free), pro: n(tn.pro), business: n(tn.business) },
+      tenants: { total: n(tn.total), active: n(tn.active), suspended: n(tn.suspended), deleted: n(tn.deleted), free: n(tn.free), basic: n(tn.basic), pro: n(tn.pro), business: n(tn.business) },
       byDay: days.map((day) => ({ day, count: perDay.get(day) ?? 0 })),
       waiting: n(w.total), urgent: n(w.urgent), urgentTenants: n(w.urgent_tenants), oldestUrgentAt: w.oldest ? sqliteIso(w.oldest) : null,
       channels, channelErrors, aiInputTokens: n(ai.i), aiOutputTokens: n(ai.o), legalHolds: n(lh.total), legalHoldTenants: n(lh.tenants), activity,
@@ -56,13 +56,14 @@ export const platform: PlatformRepo = {
     if (p.status) { sets.push("status = ?"); args.push(p.status); }
     if (p.plan) { sets.push("plan = ?"); args.push(p.plan); }
     if (p.aiMonthlyTokenCap !== undefined) { sets.push("ai_monthly_token_cap = ?"); args.push(p.aiMonthlyTokenCap); }
+    if (p.aiMonthlyUia !== undefined) { sets.push("ai_monthly_uia = ?"); args.push(p.aiMonthlyUia); }
     const d = db();
     const changed = d.prepare(`UPDATE tenants SET ${sets.join(", ")} WHERE id = ? AND COALESCE(status, 'active') <> 'deleted'`).run(...args, tenantId).changes;
     if (!changed) return null;
-    const r = d.prepare("SELECT id, name, slug, plan, status, ai_monthly_token_cap, created_at FROM tenants WHERE id = ?").get(tenantId) as Row;
+    const r = d.prepare("SELECT id, name, slug, plan, status, ai_monthly_token_cap, ai_monthly_uia, created_at FROM tenants WHERE id = ?").get(tenantId) as Row;
     return {
       id: String(r.id), name: String(r.name ?? ""), slug: String(r.slug || r.id), plan: String(r.plan) as TenantPlan,
-      status: String(r.status) as TenantStatus, aiMonthlyTokenCap: n(r.ai_monthly_token_cap), createdAt: sqliteIso(r.created_at),
+      status: String(r.status) as TenantStatus, aiMonthlyTokenCap: n(r.ai_monthly_token_cap), aiMonthlyUia: n(r.ai_monthly_uia), createdAt: sqliteIso(r.created_at),
     } satisfies TenantInfo;
   },
   async legalHolds(q = {}) {

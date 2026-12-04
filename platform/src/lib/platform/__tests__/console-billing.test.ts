@@ -60,7 +60,7 @@ function stripeOff() { for (const k of ENV_KEYS) if (k !== "PLATFORM_ADMIN_EMAIL
 
 /** A platform admin: a user of tenant `admin.tenantId` whose e-mail is in PLATFORM_ADMIN_EMAILS (SQLite mode). */
 let admin: TestTenant;
-async function business(name: string) { return newTenant(name); }
+async function business(name: string) { return newTenant(name, { plan: "free" }); }
 beforeEach(async () => {
   stripeOff();
   admin = await newTenant("Plataforma");

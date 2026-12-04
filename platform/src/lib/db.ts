@@ -199,6 +199,18 @@ export function runMigrations(db: DatabaseSync): void {
     ["tenants.plan", () => addColumnIfMissing(db, "tenants", "plan", "plan TEXT NOT NULL DEFAULT 'free'")],
     ["tenants.status", () => addColumnIfMissing(db, "tenants", "status", "status TEXT NOT NULL DEFAULT 'active'")],
     ["tenants.ai_monthly_token_cap", () => addColumnIfMissing(db, "tenants", "ai_monthly_token_cap", "ai_monthly_token_cap INTEGER NOT NULL DEFAULT 2000000")],
+    // AI units (UIA), same shape as supabase/migrations/20261204120000_uia_plans.sql.
+    ["tenants.ai_monthly_uia", () => addColumnIfMissing(db, "tenants", "ai_monthly_uia", "ai_monthly_uia INTEGER NOT NULL DEFAULT 0")],
+    ["ai_usage.pack_used", () => addColumnIfMissing(db, "ai_usage", "pack_used", "pack_used INTEGER NOT NULL DEFAULT 0")],
+    ["tenant_uia_packs", () => db.exec(`
+      CREATE TABLE IF NOT EXISTS tenant_uia_packs (
+        id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+        units INTEGER NOT NULL CHECK (units BETWEEN 1 AND 1000000), source TEXT NOT NULL CHECK (source IN ('purchase', 'grant')),
+        ref TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS tenant_uia_packs_ref_key ON tenant_uia_packs (ref) WHERE ref IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS tenant_uia_packs_tenant_idx ON tenant_uia_packs (tenant_id, created_at);
+    `)],
     ["channel_accounts.webhook_id", () => {
       addColumnIfMissing(db, "channel_accounts", "webhook_id", "webhook_id TEXT");
       const missing = db.prepare("SELECT tenant_id, channel FROM channel_accounts WHERE webhook_id IS NULL").all() as { tenant_id: string; channel: string }[];

@@ -11,7 +11,7 @@
 import type Stripe from "stripe";
 import { getData } from "../data";
 import { DataConflictError } from "../data/errors";
-import { planAiCap } from "../data/rules";
+import { planPatch } from "../data/rules";
 import type { DataStore, TenantPlan } from "../data/types";
 import { businessProductId, errorCode, getStripe, pastDueGraceDays, proPriceId, stripeMode } from "./stripe";
 import { decideSubscription, graceExpired, planOfSnapshot, snapshotFromSubscription } from "./sync";
@@ -33,22 +33,23 @@ const idOf = (v: unknown): string | null => {
 };
 
 /**
- * Sets the business's plan and AI cap. Going to a paid plan: cap = max(current cap, the plan's cap), also when the plan name
- * is unchanged (a cap that was lowered or never raised is brought up). Going to free: the free cap. Returns "from>to" when
- * something changed, else null.
+ * Sets the business's plan, its monthly UIA and its token guard. Going to a paid plan: each = max(current, the plan's),
+ * also when the plan name is unchanged (a value that was lowered or never raised is brought up). Going to free: the free
+ * values. Returns "from>to" when something changed, else null. Used by every billing provider.
  */
 export async function applyPlan(data: DataStore, tenantId: string, target: TenantPlan): Promise<string | null> {
   const t = await data.tenants.get(tenantId);
   if (!t || t.status === "deleted") return null;
-  const planCap = planAiCap(target, data.backend);
+  const p = planPatch(target, data.backend);
   if (target === "free") {
     if (t.plan === "free") return null;
-    await data.platform.updateTenant(tenantId, { plan: "free", aiMonthlyTokenCap: planCap });
+    await data.platform.updateTenant(tenantId, p);
     return `${t.plan}>free`;
   }
-  const cap = Math.max(t.aiMonthlyTokenCap, planCap);
-  if (t.plan === target && cap === t.aiMonthlyTokenCap) return null;
-  await data.platform.updateTenant(tenantId, { plan: target, aiMonthlyTokenCap: cap });
+  const cap = Math.max(t.aiMonthlyTokenCap, p.aiMonthlyTokenCap);
+  const uia = Math.max(t.aiMonthlyUia, p.aiMonthlyUia);
+  if (t.plan === target && cap === t.aiMonthlyTokenCap && uia === t.aiMonthlyUia) return null;
+  await data.platform.updateTenant(tenantId, { plan: target, aiMonthlyTokenCap: cap, aiMonthlyUia: uia });
   return `${t.plan}>${target}`;
 }
 

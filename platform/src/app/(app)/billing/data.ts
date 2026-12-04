@@ -5,7 +5,7 @@ import { billingVisibleTo } from "@/lib/billing/access";
 import { enforcePastDueGrace } from "@/lib/billing/webhook";
 import { getProPrice, publicBaseUrl, stripeMode, type ProPrice } from "@/lib/billing/stripe";
 import type { BillingOffer, TaxInfo, TenantBilling, TenantPlan } from "@/lib/data/types";
-import { countConversationsThisMonth, renewalDate, usageMeter, type UsageMeter } from "./usage";
+import { countConversationsThisMonth, renewalDate, uiaMeter, type UsageMeter } from "./usage";
 
 /** Conversations are counted from the newest rows; more than this shows as "N+" (see docs/REQUESTS.md). */
 export const CONVERSATION_SCAN_LIMIT = 1000;
@@ -20,9 +20,9 @@ export interface UsageSummary {
 
 export async function loadAiUsage(tenantId: string, now: Date = new Date()): Promise<{ plan: TenantPlan; ai: UsageMeter; renewsAt: Date }> {
   const data = getData();
-  const [tenant, usage] = await Promise.all([data.tenants.get(tenantId), data.usage.get(tenantId)]);
-  // Unknown tenant: fail closed (cap 0), like usage.remaining.
-  return { plan: tenant?.plan ?? "free", ai: usageMeter(tenant?.aiMonthlyTokenCap ?? 0, usage.inputTokens, usage.outputTokens), renewsAt: renewalDate(now) };
+  const [tenant, uia] = await Promise.all([data.tenants.get(tenantId), data.usage.uia(tenantId, now)]);
+  // Unknown tenant: fail closed (no UIA), like usage.remaining.
+  return { plan: tenant?.plan ?? "free", ai: tenant ? uiaMeter(uia) : uiaMeter({ allowance: 0, used: 0, packBalance: 0 }), renewsAt: renewalDate(now) };
 }
 
 export async function loadUsageSummary(tenantId: string, now: Date = new Date()): Promise<UsageSummary> {

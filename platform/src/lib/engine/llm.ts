@@ -262,12 +262,15 @@ export type Provider = "anthropic" | "openai" | "offline";
 /**
  * AI_PROVIDER ('anthropic' | 'openai') picks a provider when that provider's key is set. Otherwise Anthropic when
  * ANTHROPIC_API_KEY is set, then OpenAI when OPENAI_API_KEY is set, else the offline fallback.
+ * Owner decision (2026-12-04): for now every conversation uses Claude Haiku 5.5 (1 UIA = 1 Haiku answer), so
+ * ANTHROPIC_MODEL is ignored; set ALLOW_MODEL_OVERRIDE=1 only for a local test of another model.
  */
 export function selectProvider(env: Record<string, string | undefined> = process.env): { provider: Provider; key: string; model: string } {
   const anthropic = env.ANTHROPIC_API_KEY?.trim() ?? "";
   const openai = env.OPENAI_API_KEY?.trim() ?? "";
   const pref = env.AI_PROVIDER?.trim().toLowerCase();
-  const a = { provider: "anthropic" as const, key: anthropic, model: env.ANTHROPIC_MODEL?.trim() || DEFAULT_ANTHROPIC_MODEL };
+  const override = env.ALLOW_MODEL_OVERRIDE === "1" ? env.ANTHROPIC_MODEL?.trim() : "";
+  const a = { provider: "anthropic" as const, key: anthropic, model: override || DEFAULT_ANTHROPIC_MODEL };
   const o = { provider: "openai" as const, key: openai, model: env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL };
   if (pref === "openai" && openai) return o;
   if (anthropic) return a;

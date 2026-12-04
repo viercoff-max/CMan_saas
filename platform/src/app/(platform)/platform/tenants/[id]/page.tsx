@@ -53,7 +53,7 @@ export default async function PlatformTenantPage({ params }: { params: Promise<{
             </p>
           </div>
         </div>
-        <TenantActions tenantId={x.id} name={x.name} slug={x.slug} status={x.status} plan={x.plan} cap={x.aiMonthlyTokenCap} aiPct={x.aiPct} demo={x.demo}
+        <TenantActions tenantId={x.id} name={x.name} slug={x.slug} status={x.status} plan={x.plan} cap={x.aiMonthlyTokenCap} aiPct={x.aiPct} demo={x.demo} uiaLeft={v.uia?.remaining ?? null}
           suspendReasons={SUSPEND_REASONS} changeReasons={CHANGE_REASONS} planLocked={v.planLocked} />
       </div>
 
@@ -86,6 +86,16 @@ export default async function PlatformTenantPage({ params }: { params: Promise<{
               {v.channels.length ? v.channels.map((c) => <Badge key={c.channel} tone={CH_TONE[c.status as keyof typeof CH_TONE] ?? "neutral"}>{t(`ch.${c.channel}`)} · {t(`chs.${c.status}`)}</Badge>) : <span className="text-muted">{t("ov.channelsNone")}</span>}
             </dd>
             <dt className="text-muted">{t("td.plan")}</dt><dd className="text-ink">{t(`plan.${x.plan}`)}</dd>
+            <dt className="text-muted">{t("td.uia")}</dt>
+            <dd className="text-ink" data-testid="td-uia">{v.uia ? t("td.uiaValue", { used: nf.format(v.uia.used), allowance: nf.format(v.uia.allowance), packs: nf.format(v.uia.packBalance), left: nf.format(v.uia.remaining) }) : "—"}</dd>
+            {v.packs.length > 0 && <>
+              <dt className="text-muted">{t("td.packs")}</dt>
+              <dd className="text-ink" data-testid="td-packs">
+                <ul className="space-y-0.5">
+                  {v.packs.slice(0, 5).map((k) => <li key={k.id}>{nf.format(k.units)} · {t(k.source === "grant" ? "td.packGrant" : "td.packPurchase")} · {shortDate(k.createdAt, locale)}</li>)}
+                </ul>
+              </dd>
+            </>}
             <dt className="text-muted">{t("td.cap")}</dt><dd className="text-ink">{t("td.capValue", { cap: nf.format(x.aiMonthlyTokenCap) })}</dd>
             <dt className="text-muted">{t("td.last")}</dt><dd className="text-ink">{x.lastActivityAt ? ago(x.lastActivityAt, now, t) : t("tn.lastNever")}</dd>
           </dl>
