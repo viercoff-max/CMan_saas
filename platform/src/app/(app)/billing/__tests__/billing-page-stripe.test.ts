@@ -1,4 +1,4 @@
-// "Plan y uso" and /precios in BOTH states: Stripe off (exactly as before, no payment buttons) and Stripe on (Pro price
+// "Plan y uso" in BOTH states (/precios no longer depends on Stripe: its own test is in lib/platform/__tests__/platform.test.ts): Stripe off (exactly as before, no payment buttons) and Stripe on (Pro price
 // and button for the owner only, the business's own quote, subscription status, portal, past-due warning, fiscal data).
 // The page never changes the plan from the ?checkout= parameter. Stripe is a fake SDK; nothing touches the network.
 import "@/e2e/setup";
@@ -17,7 +17,6 @@ vi.mock("next/cache", async () => (await import("@/e2e/mocks")).cacheMock());
 
 import BillingPage from "../page";
 import { BillingBanner } from "../../BillingBanner";
-import PricingPage from "@/app/(marketing)/precios/page";
 import { asUser, newTenant, type TestTenant } from "@/e2e/helpers";
 import { getDb } from "@/lib/db";
 import { sign } from "@/lib/crypto";
@@ -97,14 +96,6 @@ describe("Plan y uso without Stripe", () => {
     await getData().billing.save(t.tenantId, { status: "past_due", plan: "pro" });
     const page = await render(owner);
     expect(page).not.toMatch(/data-testid="(subscription|past-due)"/);
-  });
-  it("/precios: Pro and Negocio lead to a sales agent, Gratis only to sign-up, no price and no subscribe button", async () => {
-    const page = html(await PricingPage());
-    expect(page.match(/Contactar con un agente de ventas/g)).toHaveLength(2);
-    expect(page).toContain('href="/contacto?plan=pro"');
-    expect(page).not.toContain('href="/contacto?plan=free"');
-    expect(page).not.toMatch(/suscribirme|data-testid="pro-price"|\$\s?\d/);
-    expect(page).toContain("No se cobra nada desde este sitio");
   });
   it("the past-due banner is a component only the layout shows when billing is on", () => {
     expect(text(html(BillingBanner({ owner: true, locale: "es" })))).toContain("Actualiza tu tarjeta");
@@ -264,33 +255,6 @@ describe("Plan y uso with Stripe", () => {
   });
 });
 
-// ================================================================== /precios with Stripe
-describe("/precios with Stripe", () => {
-  it("Pro shows its price and 'Crear cuenta y suscribirme' (sign up, then pay); Negocio is still a sales conversation; Gratis has no sales button", async () => {
-    stripeOn();
-    const page = html(await PricingPage());
-    expect(text(page)).toContain("$299 MXN al mes, IVA incluido");
-    expect(page).toContain('href="/signup?next=/billing"');
-    expect(text(page)).toContain("Crear cuenta y suscribirme");
-    expect(page.match(/Contactar con un agente de ventas/g)).toHaveLength(1);
-    expect(page).toContain('href="/contacto?plan=business"');
-    expect(page).not.toContain('href="/contacto?plan=pro"');
-    expect(page).not.toContain('href="/contacto?plan=free"');
-    expect(text(page)).not.toContain("No se cobra nada desde este sitio");
-    h.locale = "en";
-    const en = text(html(await PricingPage()));
-    expect(en).toContain("$299 MXN per month, VAT included");
-    expect(en).toContain("Create account and subscribe");
-  });
-  it("without a readable price the page is the one from before Stripe", async () => {
-    stripeOn(); price = "fail";
-    process.env.STRIPE_PRO_PRICE_ID = "price_pro_unreadable_2";
-    const page = html(await PricingPage());
-    expect(page.match(/Contactar con un agente de ventas/g)).toHaveLength(2);
-    expect(page).not.toMatch(/suscribirme|data-testid="pro-price"/);
-  });
-});
-
 // ================================================================== review fixes
 describe("just back from paying: no second payment is offered until the webhook lands (H1)", () => {
   it("?checkout=success replaces both 'Suscribirme a Pro' and 'Aceptar y pagar' with 'Estamos confirmando tu pago…'", async () => {
@@ -339,15 +303,6 @@ describe("test keys on a real site (H3)", () => {
     const p = await render(owner);
     expect(text(p)).toContain("Suscribirme a Pro");
     expect(p).not.toContain('data-testid="test-mode"');
-  });
-  it("/precios hides the price and the subscribe button while test keys are closed; STRIPE_TEST_OPEN=1 shows them", async () => {
-    stripeOn(false);
-    let page = html(await PricingPage());
-    expect(page).not.toMatch(/suscribirme|data-testid="pro-price"/);
-    expect(page.match(/Contactar con un agente de ventas/g)).toHaveLength(2);
-    stripeOn(true);
-    page = html(await PricingPage());
-    expect(text(page)).toContain("Crear cuenta y suscribirme");
   });
 });
 
