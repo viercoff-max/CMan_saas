@@ -11,6 +11,7 @@ import { auditRepo, limiterRepo, rateLimitsRepo, usageRepo } from "./ops";
 import { membersRepo, platformAdminsRepo, tenantsRepo, usersRepo } from "./people";
 import { retentionRepo } from "./retention";
 import { brandRepo, settingsRepo } from "./settings";
+import { menusRepo } from "./menus";
 import { customersRepo, dashboardPrefsRepo, eventsRepo, notesRepo } from "./team";
 import { pushRepo } from "./push";
 import { platformRepo } from "./platform";
@@ -22,7 +23,7 @@ export function createSupabaseStore(db: Db = createServiceClient()): DataStore {
   return {
     backend: "supabase",
     salesLeads: salesLeadsRepo(db), tenants: tenantsRepo(db), platformAdmins: platformAdminsRepo(db), platform: platformRepo(db), members: membersRepo(db), users: usersRepo(db),
-    settings: settingsRepo(db), brand: brandRepo(db),
+    settings: settingsRepo(db), brand: brandRepo(db), menus: menusRepo(db),
     sections: sectionsRepo(db), sources: sourcesRepo(db), chunks: chunksRepo(db),
     conversations: conversationsRepo(db), messages: messagesRepo(db),
     customers: customersRepo(db), notes: notesRepo(db), events: eventsRepo(db), dashboardPrefs: dashboardPrefsRepo(db), push: pushRepo(db),

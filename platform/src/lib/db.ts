@@ -211,6 +211,12 @@ export function runMigrations(db: DatabaseSync): void {
       CREATE UNIQUE INDEX IF NOT EXISTS tenant_uia_packs_ref_key ON tenant_uia_packs (ref) WHERE ref IS NOT NULL;
       CREATE INDEX IF NOT EXISTS tenant_uia_packs_tenant_idx ON tenant_uia_packs (tenant_id, created_at);
     `)],
+    ["tenant_menus", () => db.exec(`
+      CREATE TABLE IF NOT EXISTS tenant_menus (
+        tenant_id TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+        menu TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `)],
     ["channel_accounts.webhook_id", () => {
       addColumnIfMissing(db, "channel_accounts", "webhook_id", "webhook_id TEXT");
       const missing = db.prepare("SELECT tenant_id, channel FROM channel_accounts WHERE webhook_id IS NULL").all() as { tenant_id: string; channel: string }[];

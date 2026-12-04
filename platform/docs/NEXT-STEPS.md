@@ -201,8 +201,24 @@ Plan completo: `docs/PLAN-2026-12-04-uia-freemium-google-mercadopago.md`. Esta p
 contestar con IA. Pro y Negocio reciben sus UIA. Revisa en qué plan está cada negocio real, por ejemplo Chefman, y
 cámbialo desde la consola si debe seguir con IA.
 
+### 1b: menú de opciones para el plan Gratis (sin IA)
+- **Qué hace:** en Gratis, el asistente contesta con un menú que el negocio arma en **Menú de opciones** (`/menu`, solo
+  dueños y administradores, solo se ve en Gratis).
+  - Hasta 3 niveles y 9 opciones por nivel. El cliente contesta con el número.
+  - El último número siempre es «Hablar con una persona». `0` vuelve atrás y «menú» empieza de nuevo.
+  - No llama a la IA ni gasta UIA.
+- **Pasa al equipo:** si el cliente pide una persona, si hay una señal de seguridad, después de 3 respuestas que no
+  coinciden con ninguna opción, o si el negocio aún no guarda su menú.
+- **Planes de pago:** siguen con IA aunque tengan un menú guardado.
+- **Orden de publicación:**
+  1. Aplicar `supabase/migrations/20261204130000_tenant_menus.sql` antes de desplegar.
+  2. Correr `supabase/tests/tenant_menus.sql` en un proyecto o rama de prueba.
+- **⚠ Al publicar:** los negocios en Gratis sin menú guardado pasan **todas** sus conversaciones al equipo. Pídeles que
+  guarden su menú; la pantalla ya trae un ejemplo para empezar.
+- **Aún no se aplica:** los límites del plan Gratis (1 canal, 2 personas, 500 conversaciones y 30 días de historial).
+  Hoy solo se muestran en `/precios`.
+
 **Pendiente:**
-- 1b: menú de opciones para Gratis.
 - 2: entrar con Google.
 - 3: Mercado Pago, incluida la tabla `tenant_billing` con `basic`.
 

@@ -25,8 +25,10 @@ export function BrandMark({ name, logoUrl, size = 36 }: { name: string; logoUrl:
  * Desktop: fixed left column. Phones: a compact top bar with a "Menú" button that opens the full navigation as a
  * panel (REVIEW-qa-2 P2-29: replaces the horizontal scroll strip). Every target is at least 44px.
  */
-export function Sidebar({ tenantName, logoUrl = null, onLogout, onToggleLang, waiting = 0, role = "admin", tenants = [], activeTenantId, onSwitchTenant, demoHref }: {
+export function Sidebar({ tenantName, logoUrl = null, onLogout, onToggleLang, waiting = 0, role = "admin", plan = null, tenants = [], activeTenantId, onSwitchTenant, demoHref }: {
   tenantName: string; logoUrl?: string | null; waiting?: number; onLogout: () => Promise<void>; onToggleLang: () => Promise<void>;
+  /** The active business's plan (the options menu shows only on Gratis). */
+  plan?: string | null;
   role?: Role; tenants?: TenantMembership[]; activeTenantId?: string; onSwitchTenant?: (form: FormData) => Promise<void>;
   /** "+ Crear negocio demo" link (Supabase mode only). */
   demoHref?: string;
@@ -89,7 +91,7 @@ export function Sidebar({ tenantName, logoUrl = null, onLogout, onToggleLang, wa
           </div>
         )}
         <nav aria-label={t("nav.main")} className="flex flex-col gap-1 px-3 pb-3 md:flex-1">
-          {navFor(role).map((g) => (
+          {navFor(role, plan).map((g) => (
             <div key={g.key} className="mb-2 flex flex-col gap-1">
               <p className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-menu-muted">{t(g.key)}</p>
               {g.items.map((i) => {

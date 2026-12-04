@@ -6,6 +6,7 @@
 //     that reads addons/channels can never leak a token.
 //   * Every method is async so a network backend can implement it without touching callers.
 // NOTE: relative, type-only imports here (the CLI scripts load src/lib with Node's type stripping).
+import type { Menu } from "../menu/schema";
 import type {
   AddonKey, Addon, AgentSettings, Channel, ChannelAccount, Chunk, ContextSection, ContextSectionKey, Conversation,
   ConversationEvent, ConversationEventKind, ConversationNote, ConversationStatus, Customer, Message, Sender, Source,
@@ -642,6 +643,14 @@ export interface BillingRepo {
   purgeEventsBefore(cutoffIso: string): Promise<number>;
 }
 
+/** Options menu of the Gratis plan (lib/menu/schema.ts). Validated on save; an invalid stored value reads as null. */
+export interface MenusRepo {
+  get(tenantId: string): Promise<{ menu: Menu; updatedAt: string } | null>;
+  /** Throws DataValidationError when `menu` is not a valid menu (parseMenu). */
+  save(tenantId: string, menu: unknown, by: string | null): Promise<{ menu: Menu; updatedAt: string }>;
+  remove(tenantId: string): Promise<void>;
+}
+
 export interface DataStore {
   readonly backend: DataBackend;
   salesLeads: SalesLeadsRepo;
@@ -652,6 +661,7 @@ export interface DataStore {
   users: UsersRepo;
   settings: SettingsRepo;
   brand: BrandRepo;
+  menus: MenusRepo;
   sections: SectionsRepo;
   sources: SourcesRepo;
   chunks: ChunksRepo;

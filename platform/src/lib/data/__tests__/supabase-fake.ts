@@ -90,6 +90,7 @@ export const SCHEMA: Record<string, Spec> = {
   },
   ai_usage: { tenant: true, unique: [pk("ai_usage", ["tenant_id", "period"])], defaults: () => ({ requests: 0, input_tokens: 0, output_tokens: 0, pack_used: 0, updated_at: now() }) },
   // 20261204120000_uia_plans.sql: ref unique across tenants where not null.
+  tenant_menus: { tenant: true, unique: [pk("tenant_menus", ["tenant_id"])], defaults: () => ({ updated_by: null, updated_at: now() }) },
   tenant_uia_packs: {
     tenant: true, unique: [pk("tenant_uia_packs", ["id"]), { name: "tenant_uia_packs_ref_key", cols: ["ref"], where: (r) => r.ref != null }],
     defaults: () => ({ id: randomUUID(), ref: null, created_by: null, created_at: now() }),

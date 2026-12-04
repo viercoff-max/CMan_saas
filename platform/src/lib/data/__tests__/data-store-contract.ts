@@ -656,6 +656,31 @@ export function defineDataStoreContract(t: ContractTarget): void {
         expect((await data.usage.uia(A)).remaining).toBe(50);
       });
 
+      it("menus: one validated options menu per tenant; invalid menus are refused; B never sees or removes A's", async () => {
+        const A = await newTenant("mna"), B = await newTenant("mnb");
+        expect(await data.menus.get(A)).toBeNull();
+        const menu = { greeting: "Hola, elige:", handoffLabel: "Hablar con una persona", options: [{ id: "h", label: "Horario", answer: "9 a 18 h", options: [] }] };
+        const saved = await data.menus.save(A, menu, null);
+        expect(saved.menu).toEqual(menu);
+        expect(await data.menus.get(A)).toEqual({ menu, updatedAt: expect.any(String) });
+        const edited = { ...menu, options: [...menu.options, { id: "p", label: "Pagos", answer: "Tarjeta y efectivo", options: [] }] };
+        await data.menus.save(A, edited, null);
+        expect((await data.menus.get(A))?.menu.options.map((o) => o.id)).toEqual(["h", "p"]);
+        for (const bad of [null, {}, { ...menu, options: [] }, { ...menu, greeting: "" }, "x"]) {
+          await expect(data.menus.save(A, bad, null)).rejects.toBeInstanceOf(DataValidationError);
+        }
+        expect((await data.menus.get(A))?.menu.options).toHaveLength(2); // a refused save changes nothing
+        // Cross-tenant: B has no menu, and removing B's leaves A's.
+        expect(await data.menus.get(B)).toBeNull();
+        await data.menus.remove(B);
+        expect(await data.menus.get(A)).not.toBeNull();
+        await data.menus.save(B, menu, null);
+        expect((await data.menus.get(A))?.menu.options).toHaveLength(2);
+        await data.menus.remove(A);
+        expect(await data.menus.get(A)).toBeNull();
+        expect(await data.menus.get(B)).not.toBeNull();
+      });
+
       it("platformAdmins.isPlatformAdmin is true only for configured admins", async () => {
         const T = await newTenant("pa");
         expect(await data.platformAdmins.isPlatformAdmin(randomUUID())).toBe(false);
