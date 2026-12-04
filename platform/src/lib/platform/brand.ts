@@ -59,6 +59,8 @@ export const contactEmail = (): string | null => PLATFORM_BRAND.supportEmail ?? 
 export const SITE_INDEXABLE = false;
 /** The privacy notice and terms are drafts until a lawyer reviews them (shows the draft banner, forces noindex). */
 export const LEGAL_DRAFT = true;
+/** Version of the Terms + Privacy notice a new business accepts at onboarding (audited). Change it with the texts. */
+export const TERMS_VERSION = "draft-2026-12";
 
 /** "Conversa (nombre provisional)" / "Conversa (provisional name)". */
 export function platformDisplayName(locale: Locale): string {

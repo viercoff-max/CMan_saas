@@ -24,6 +24,8 @@ export const AUDIT = {
   addonDisconnected: "shopify.disconnected",
   /** Wave 2 branding screen: detail = the changed field names (e.g. "primaryColor,logoPath"). */
   brandSaved: "brand.save",
+  /** Onboarding: the owner accepted the Terms and Privacy notice; detail = TERMS_VERSION. */
+  termsAccepted: "tenant.terms_accepted",
 } as const;
 export type AuditAction = (typeof AUDIT)[keyof typeof AUDIT];
 

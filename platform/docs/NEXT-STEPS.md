@@ -218,8 +218,30 @@ cámbialo desde la consola si debe seguir con IA.
 - **Aún no se aplica:** los límites del plan Gratis (1 canal, 2 personas, 500 conversaciones y 30 días de historial).
   Hoy solo se muestran en `/precios`.
 
+### 2: entrar con Google
+- **Qué hace:** «Continuar con Google» en `/login` y `/signup`, solo en modo Supabase. Google vuelve a `/auth/callback`.
+  - El inicio de sesión queda en la auditoría como los de contraseña (IP con hash, nunca el correo).
+  - Una persona nueva crea su negocio en `/onboarding`.
+- **Términos:** `/onboarding` pide aceptar los Términos y el Aviso de privacidad (casilla obligatoria) a todo negocio
+  nuevo, también a quien entra con correo. Queda en la auditoría (`tenant.terms_accepted`) con la versión
+  `TERMS_VERSION`, que está en `src/lib/platform/brand.ts`. Cámbiala cuando el abogado apruebe los textos.
+- **El botón no se ve** mientras `GOOGLE_SIGNIN_ENABLED` no sea `1`.
+- **Lo que haces tú, en este orden:**
+  1. En Google Cloud Console: crea un «ID de cliente de OAuth» de tipo «Aplicación web».
+     - Orígenes autorizados: `https://holaconversa.com`.
+     - URI de redireccionamiento autorizado: `https://mtujcjprgvqmnushpoph.supabase.co/auth/v1/callback`.
+     - En la pantalla de consentimiento, pon el nombre de la app, el logo y los enlaces a `/privacidad` y `/terminos`.
+       Solo pide correo y perfil.
+  2. En Supabase → Authentication → Sign In / Providers → Google: actívalo y pega el ID y el secreto del cliente.
+     El secreto queda solo en Supabase, nunca en el código ni en Vercel.
+  3. En Supabase → Authentication → URL Configuration: agrega `https://holaconversa.com/auth/callback**` a
+     «Redirect URLs».
+  4. En Vercel: `GOOGLE_SIGNIN_ENABLED=1` y vuelve a desplegar.
+  5. Prueba con una cuenta de Google que no tenga negocio. Debe llegar a «Tu negocio» y pedir los Términos.
+- **Misma cuenta:** si alguien ya tenía cuenta con correo y entra con Google con el mismo correo, Supabase usa la misma
+  cuenta, porque Google confirma el correo. No se duplica el negocio.
+
 **Pendiente:**
-- 2: entrar con Google.
 - 3: Mercado Pago, incluida la tabla `tenant_billing` con `basic`.
 
 ## Suscripciones mensuales con Stripe (rama `feat/stripe-billing`, sin publicar)
