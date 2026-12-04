@@ -543,6 +543,65 @@ export interface SalesLeadsRepo {
   purgeBefore(cutoffIso: string): Promise<number>;
 }
 
+// ---------------- billing (Mercado Pago: monthly subscriptions + one-time UIA packs) ----------------
+export const MP_SUBSCRIPTION_STATUSES = ["pending", "authorized", "paused", "cancelled"] as const;
+export type MpSubscriptionStatus = (typeof MP_SUBSCRIPTION_STATUSES)[number];
+/** Paid plans sold with Mercado Pago (self-serve). */
+export type MpPlan = "basic" | "pro" | "business";
+/**
+ * One Mercado Pago subscription ("preapproval") started from this app. The preapproval id is OUR mapping: a webhook
+ * is applied only to the business that owns the id here. Amounts in centavos, IVA included. No card or payer data.
+ */
+export interface MpSubscription {
+  preapprovalId: string;
+  tenantId: string;
+  plan: MpPlan;
+  status: MpSubscriptionStatus;
+  amountCents: number;
+  currency: string;
+  nextPaymentDate: string | null;
+  /** Set when the owner cancels: the plan is kept until this date (the period already paid). */
+  endsAt: string | null;
+  livemode: boolean;
+  createdAt: string;
+  syncedAt: string | null;
+}
+export interface MpSubscriptionInput { preapprovalId: string; plan: MpPlan; amountCents: number; currency: string; livemode: boolean; createdBy: string }
+export interface MpSubscriptionPatch { status: MpSubscriptionStatus; nextPaymentDate: string | null }
+/** One-time purchase of a UIA pack (Checkout Pro). Its id is the payment's external_reference ("pack:<id>"). */
+export interface MpPackOrder {
+  id: string;
+  tenantId: string;
+  units: number;
+  amountCents: number;
+  currency: string;
+  status: "pending" | "paid";
+  paymentId: string | null;
+  livemode: boolean;
+  createdAt: string;
+  paidAt: string | null;
+}
+export interface MpPackOrderInput { units: number; amountCents: number; currency: string; livemode: boolean; createdBy: string }
+export interface MercadoPagoRepo {
+  /** This business's subscriptions, newest first (max 20). */
+  subscriptions(tenantId: string): Promise<MpSubscription[]>;
+  /** DataConflictError when the preapproval id already exists (any tenant). */
+  createSubscription(tenantId: string, s: MpSubscriptionInput): Promise<MpSubscription>;
+  /** CROSS-TENANT by design (webhook routing): the business that owns this preapproval id, else null. */
+  findSubscriptionTenant(preapprovalId: string): Promise<string | null>;
+  /** Compare-and-set: applied only when no state from a later read (syncedAt) is stored. false = stale / not found. */
+  applySubscriptionSync(tenantId: string, preapprovalId: string, patch: MpSubscriptionPatch, syncedAt: string): Promise<boolean>;
+  /** The owner cancelled: keep the plan until `endsAt` (ISO) or null. */
+  setEndsAt(tenantId: string, preapprovalId: string, endsAt: string | null): Promise<void>;
+  createPackOrder(tenantId: string, o: MpPackOrderInput): Promise<MpPackOrder>;
+  /** CROSS-TENANT by design (webhook routing): the order with this id, else null. */
+  findPackOrder(orderId: string): Promise<MpPackOrder | null>;
+  /** pending -> paid with the first approved payment id; false when it was already paid. */
+  markPackPaid(tenantId: string, orderId: string, paymentId: string, at?: Date): Promise<boolean>;
+  /** This business's pack orders, newest first (max 20). */
+  packOrders(tenantId: string): Promise<MpPackOrder[]>;
+}
+
 // ---------------- billing (Stripe subscriptions) ----------------
 export const SUBSCRIPTION_STATUSES = ["incomplete", "trialing", "active", "past_due", "canceled", "unpaid", "incomplete_expired", "paused"] as const;
 export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number];
@@ -681,4 +740,5 @@ export interface DataStore {
   rateLimits: RateLimitsRepo;
   retention: RetentionRepo;
   billing: BillingRepo;
+  mercadopago: MercadoPagoRepo;
 }

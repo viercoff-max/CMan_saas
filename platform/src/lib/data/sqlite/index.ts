@@ -8,6 +8,7 @@ import { members, platformAdmins, tenants, users } from "./people";
 import { retention } from "./retention";
 import { brand, settings } from "./settings";
 import { menus } from "./menus";
+import { mercadopago } from "./mercadopago";
 import { customers, dashboardPrefs, events, notes } from "./team";
 import { push } from "./push";
 import { platform } from "./platform";
@@ -18,6 +19,6 @@ export function createSqliteStore(): DataStore {
   return {
     backend: "sqlite",
     salesLeads, tenants, platformAdmins, platform, members, users, settings, brand, menus, sections, sources, chunks, conversations, messages, customers, notes, events, dashboardPrefs, push,
-    addons, channels, secrets, audit, usage, limiter, rateLimits, retention, billing,
+    addons, channels, secrets, audit, usage, limiter, rateLimits, retention, billing, mercadopago,
   };
 }

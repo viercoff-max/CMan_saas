@@ -25,7 +25,7 @@ import { getData } from "@/lib/data";
 import { setStripeForTests } from "@/lib/billing/stripe";
 import { loadBillingView } from "../data";
 
-const ENV_KEYS = ["STRIPE_SECRET_KEY", "STRIPE_PRO_PRICE_ID", "STRIPE_BUSINESS_PRODUCT_ID", "STRIPE_WEBHOOK_SECRET", "STRIPE_TEST_OPEN", "PLATFORM_ADMIN_EMAILS", "PUBLIC_URL"] as const;
+const ENV_KEYS = ["BILLING_PROVIDER", "STRIPE_SECRET_KEY", "STRIPE_PRO_PRICE_ID", "STRIPE_BUSINESS_PRODUCT_ID", "STRIPE_WEBHOOK_SECRET", "STRIPE_TEST_OPEN", "PLATFORM_ADMIN_EMAILS", "PUBLIC_URL"] as const;
 const saved: Record<string, string | undefined> = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 afterAll(() => { for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
 
@@ -36,7 +36,7 @@ const html = (el: unknown) => renderToStaticMarkup(el as ReactElement);
 let price: Record<string, unknown> | "fail";
 /** Test keys with the payment screens open to everyone (STRIPE_TEST_OPEN=1), unless `open` is false. */
 function stripeOn(open = true) {
-  Object.assign(process.env, { STRIPE_SECRET_KEY: "sk_test_dummy_key_not_real", STRIPE_PRO_PRICE_ID: "price_pro_page", STRIPE_BUSINESS_PRODUCT_ID: "prod_biz_page", PUBLIC_URL: "https://inbox.test" });
+  Object.assign(process.env, { BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_dummy_key_not_real", STRIPE_PRO_PRICE_ID: "price_pro_page", STRIPE_BUSINESS_PRODUCT_ID: "prod_biz_page", PUBLIC_URL: "https://inbox.test" });
   if (open) process.env.STRIPE_TEST_OPEN = "1"; else delete process.env.STRIPE_TEST_OPEN;
   price = { tax_behavior: "inclusive" };
   let n = 0;
@@ -298,7 +298,7 @@ describe("test keys on a real site (H3)", () => {
   });
   it("live keys show the screens to everyone and no test notice", async () => {
     stripeOn(false);
-    process.env.STRIPE_SECRET_KEY = "sk_live_dummy_not_real";
+    process.env.BILLING_PROVIDER = "stripe"; process.env.STRIPE_SECRET_KEY = "sk_live_dummy_not_real";
     const { owner } = await team("Gate live");
     const p = await render(owner);
     expect(text(p)).toContain("Suscribirme a Pro");

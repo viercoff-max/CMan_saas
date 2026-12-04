@@ -5,9 +5,11 @@
 import { getData } from "../data";
 import { cancelBusinessOffer, createBusinessOffer, pesosToCents } from "../billing/offers";
 import { billingConfig, billingEnabled, businessProductId, stripeMode } from "../billing/stripe";
+import { billingProvider } from "../billing/provider";
+import { mpConfig, mpEnabled } from "../billing/mercadopago";
 import { DataValidationError } from "../data/errors";
 import {
-  AUDIT_GLOBAL_TENANT, LEGAL_HOLD_LIFT_REASONS, type BillingOffer, type LeadStatus, type LegalHoldRow, type Member, type ModelPrice, type PlatformAdminRow,
+  AUDIT_GLOBAL_TENANT, LEGAL_HOLD_LIFT_REASONS, type BillingOffer, type LeadStatus, type LegalHoldRow, type Member, type ModelPrice, type MpPackOrder, type MpSubscription, type PlatformAdminRow,
   type PlatformAuditRow, type PlatformStats, type SalesLead, type SubscriptionStatus, type TaxInfo, type TenantBilling, type TenantInfo, type TenantOverview, type UiaPack, type UiaStatus,
 } from "../data/types";
 import { hashKey, hit } from "../security/rate-limit";
@@ -252,11 +254,19 @@ export interface TenantDetailView {
   ai: AiView | null;
   /** Subscription, quote and fiscal data of this business. null while Stripe is not configured. */
   billing: TenantBillingView | null;
+  /** Mercado Pago subscriptions, pack purchases and fiscal data of this business. null while Mercado Pago is off. */
+  mp: TenantMpView | null;
   /**
    * A live Stripe subscription row controls the plan, whether or not Stripe is configured right now (the same rule the
    * action applies). Fails CLOSED: if the row cannot be read the plan is shown as locked.
    */
   planLocked: boolean;
+}
+export interface TenantMpView {
+  subscriptions: MpSubscription[];
+  packOrders: MpPackOrder[];
+  /** Fiscal data for the CFDI, issued by hand (personal data: only platform admins see it, never logged). */
+  tax: TaxInfo | null;
 }
 export interface TenantBillingView {
   subscription: TenantBilling | null; offer: BillingOffer | null;
@@ -279,7 +289,7 @@ export async function loadTenantDetail(tenantId: string, now = new Date()): Prom
   const { rows } = await allTenantRows(now);
   const tenant = rows.find((r) => r.id === base.id);
   if (!tenant) return null;
-  const [billing, planLocked] = await Promise.all([loadTenantBilling(tenant.id), isPlanLocked(tenant.id)]);
+  const [billing, mp, planLocked] = await Promise.all([loadTenantBilling(tenant.id), loadTenantMp(tenant.id), isPlanLocked(tenant.id)]);
   const [stats, members, holds, log, ai, uia, packs] = await Promise.all([
     data.platform.stats({ now, days: 14, tenantId: tenant.id }),
     data.members.list(tenant.id).catch(() => [] as Member[]),
@@ -290,7 +300,7 @@ export async function loadTenantDetail(tenantId: string, now = new Date()): Prom
     safe(() => data.usage.uiaPacks(tenant.id)).then((x) => x ?? []),
   ]);
   return {
-    admin, tenant, stats, holds, log, ai, billing, planLocked, uia, packs,
+    admin, tenant, stats, holds, log, ai, billing, mp, planLocked, uia, packs,
     // The owner's contact is the platform's own customer record (not an end customer's data).
     members: members.map((m) => ({ role: m.role, name: m.name, email: m.role === "owner" ? m.email : "" })),
     channels: stats.channels.map(({ channel, status }) => ({ channel, status })),
@@ -302,6 +312,16 @@ export async function loadTenantDetail(tenantId: string, now = new Date()): Prom
 export function stripeCustomerUrl(customerId: string | null, mode: "test" | "live" | null): string | null {
   if (!customerId || !mode || !/^cus_[A-Za-z0-9]+$/.test(customerId)) return null;
   return `https://dashboard.stripe.com${mode === "test" ? "/test" : ""}/customers/${customerId}`;
+}
+
+/** This business's own Mercado Pago rows only (tenant-scoped reads). */
+async function loadTenantMp(tenantId: string): Promise<TenantMpView | null> {
+  if (!mpEnabled()) return null;
+  const data = getData();
+  const [subscriptions, packOrders, tax] = await Promise.all([
+    safe(() => data.mercadopago.subscriptions(tenantId)), safe(() => data.mercadopago.packOrders(tenantId)), safe(() => data.billing.getTaxInfo(tenantId)),
+  ]);
+  return { subscriptions: subscriptions ?? [], packOrders: packOrders ?? [], tax };
 }
 
 async function loadTenantBilling(tenantId: string): Promise<TenantBillingView | null> {
@@ -359,7 +379,7 @@ export async function loadAuditLog(now = new Date()): Promise<AuditView> {
 // ---------------------------------------------------------------- settings (read-only)
 
 export type SettingState = "ok" | "missing" | "warn";
-export const INTEGRATION_KEYS = ["ai", "meta", "instagram", "shopify", "stripe", "stripeBusiness", "publicUrl", "unsigned", "email"] as const;
+export const INTEGRATION_KEYS = ["ai", "meta", "instagram", "shopify", "mercadopago", "stripe", "stripeBusiness", "publicUrl", "unsigned", "email"] as const;
 export interface IntegrationStatus { key: (typeof INTEGRATION_KEYS)[number]; state: SettingState }
 
 /** Whether each integration is configured. Booleans only: never a value, a prefix or a length of any secret. */
@@ -371,10 +391,13 @@ export function integrationStatus(env: Record<string, string | undefined> = proc
     { key: "meta", state: set("META_APP_SECRET") && set("META_VERIFY_TOKEN") ? "ok" : "missing" },
     { key: "instagram", state: set("META_IG_APP_SECRET") ? "ok" : "missing" },
     { key: "shopify", state: set("SHOPIFY_API_KEY") && set("SHOPIFY_API_SECRET") ? "ok" : "missing" },
-    // Off = "missing" (billing is optional). A key without the webhook secret, the Pro price or an https PUBLIC_URL is a half setup.
-    { key: "stripe", state: !set("STRIPE_SECRET_KEY") ? "missing" : billingConfig(env).missing.length === 0 ? "ok" : "warn" },
+    // Payments: BILLING_PROVIDER picks one. The other provider reads "missing" (off), whatever keys are set.
+    // Mercado Pago: the token without the webhook secret or an https PUBLIC_URL is a half setup.
+    { key: "mercadopago", state: billingProvider(env) !== "mercadopago" ? "missing" : mpConfig(env).missing.length === 0 ? "ok" : "warn" },
+    // Stripe (kept in the code, off since 2026-12-04): a key without the webhook secret, the Pro price or an https PUBLIC_URL is a half setup.
+    { key: "stripe", state: !billingEnabled(env) ? "missing" : billingConfig(env).missing.length === 0 ? "ok" : "warn" },
     // Negocio quotes need the Negocio product. Only a problem once Stripe is on.
-    { key: "stripeBusiness", state: !set("STRIPE_SECRET_KEY") ? "missing" : set("STRIPE_BUSINESS_PRODUCT_ID") ? "ok" : "warn" },
+    { key: "stripeBusiness", state: !billingEnabled(env) ? "missing" : set("STRIPE_BUSINESS_PRODUCT_ID") ? "ok" : "warn" },
     { key: "publicUrl", state: url.startsWith("https://") ? "ok" : url ? "warn" : "missing" },
     { key: "unsigned", state: set("ALLOW_UNSIGNED_WEBHOOKS") ? "warn" : "ok" },
     // The platform's own sender (Resend SMTP) is not built yet: sign-up mail goes through Supabase's default sender.

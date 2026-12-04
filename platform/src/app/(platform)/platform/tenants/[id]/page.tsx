@@ -19,6 +19,7 @@ export const dynamic = "force-dynamic";
 
 const STATUS_TONE = { active: "good", suspended: "bad", deleted: "neutral" } as const;
 const CH_TONE = { connected: "good", error: "bad", disconnected: "neutral" } as const;
+const MP_TONE = { authorized: "good", paused: "warn", pending: "info", cancelled: "neutral" } as const;
 const SUB_TONE = { active: "good", trialing: "info", past_due: "warn", canceled: "neutral", unpaid: "bad", incomplete: "warn", incomplete_expired: "bad", paused: "neutral" } as const;
 
 export default async function PlatformTenantPage({ params }: { params: Promise<{ id: string }> }) {
@@ -138,6 +139,55 @@ export default async function PlatformTenantPage({ params }: { params: Promise<{
                 </dl>
               ) : <p className="mt-2 text-sm text-muted">{t("bl.taxNone")}</p>}
               <p className="mt-2 text-xs text-muted">{t("bl.taxPrivate")}</p>
+            </div>
+          </section>
+        </Card>
+      )}
+
+      {v.mp && (
+        <Card className="mb-4">
+          <section aria-labelledby="td-mp" data-testid="mp-card">
+            <h2 id="td-mp" className="text-base font-semibold text-ink">{t("mp.title")}</h2>
+            {v.mp.subscriptions.length === 0 ? <p className="mt-2 text-sm text-muted">{t("mp.none")}</p> : (
+              <ul className="mt-2 divide-y divide-line text-sm" data-testid="mp-subs">
+                {v.mp.subscriptions.map((s) => (
+                  <li key={s.preapprovalId} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                    <span className="text-ink">{t(`plan.${s.plan}`)} · {formatMoney(s.amountCents, s.currency, locale)} · {shortDate(s.createdAt, locale)}</span>
+                    <span className="flex items-center gap-2">
+                      {s.status === "authorized" && s.nextPaymentDate && <span className="text-xs text-muted">{t("bl.next")}: {shortDate(s.nextPaymentDate, locale)}</span>}
+                      {s.status === "cancelled" && s.endsAt && <span className="text-xs text-muted">{t("mp.until", { date: shortDate(s.endsAt, locale) })}</span>}
+                      <Badge tone={MP_TONE[s.status]}>{t(`mp.st.${s.status}`)}</Badge>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {v.mp.packOrders.length > 0 && (
+              <div className="mt-4 border-t border-line pt-4">
+                <h3 className="text-sm font-semibold text-ink">{t("mp.packs")}</h3>
+                <ul className="mt-2 space-y-1 text-sm text-ink" data-testid="mp-packs">
+                  {v.mp.packOrders.map((o) => (
+                    <li key={o.id} className="flex flex-wrap justify-between gap-2">
+                      <span>{shortDate(o.paidAt ?? o.createdAt, locale)} · {nf.format(o.units)} UIA · {formatMoney(o.amountCents, o.currency, locale)}</span>
+                      <Badge tone={o.status === "paid" ? "good" : "neutral"}>{t(o.status === "paid" ? "mp.paid" : "mp.unpaid")}</Badge>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div className="mt-4 border-t border-line pt-4">
+              <h3 className="text-sm font-semibold text-ink">{t("bl.tax")}</h3>
+              {v.mp.tax ? (
+                <dl className="mt-2 grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-4 gap-y-1 text-sm">
+                  <dt className="text-muted">{t("bl.rfc")}</dt><dd className="break-all font-mono text-xs text-ink">{v.mp.tax.rfc}</dd>
+                  <dt className="text-muted">{t("bl.legalName")}</dt><dd className="break-words text-ink">{v.mp.tax.legalName}</dd>
+                  <dt className="text-muted">{t("bl.taxRegime")}</dt><dd className="text-ink">{v.mp.tax.taxRegime}</dd>
+                  <dt className="text-muted">{t("bl.postalCode")}</dt><dd className="text-ink">{v.mp.tax.postalCode}</dd>
+                  <dt className="text-muted">{t("bl.cfdiUse")}</dt><dd className="text-ink">{v.mp.tax.cfdiUse}</dd>
+                  <dt className="text-muted">{t("bl.email")}</dt><dd className="break-all text-ink">{v.mp.tax.email}</dd>
+                </dl>
+              ) : <p className="mt-2 text-sm text-muted">{t("bl.taxNone")}</p>}
+              <p className="mt-2 text-xs text-muted">{t("mp.cfdi")}</p>
             </div>
           </section>
         </Card>

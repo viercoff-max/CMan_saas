@@ -3,8 +3,8 @@
 // NOTE: relative, type-only imports here (the CLI scripts load src/lib with Node's type stripping).
 import type { AgentSettings } from "../types";
 import { DataValidationError } from "./errors";
-import { SUBSCRIPTION_STATUSES } from "./types";
-import type { BillingPatch, BillingPlan, BrandSettings, ModelPrice, TaxInfoInput, TenantPlan } from "./types";
+import { MP_SUBSCRIPTION_STATUSES, SUBSCRIPTION_STATUSES } from "./types";
+import type { BillingPatch, BillingPlan, BrandSettings, ModelPrice, MpPackOrderInput, MpSubscriptionInput, MpSubscriptionPatch, MpSubscriptionStatus, TaxInfoInput, TenantPlan } from "./types";
 
 // ---------- brand (white-label) ----------
 export const BRAND_DEFAULTS = { primaryColor: "#D11C7F", accentColor: "#16133D", menuBgColor: "#FFFFFF", headingFont: "brand" } as const;
@@ -264,6 +264,16 @@ export const hasLiveSubscription = (status: unknown): boolean => typeof status =
 export const PLAN_UIA = { free: 0, basic: 4_000, pro: 12_000, business: 40_000 } as const satisfies Record<TenantPlan, number>;
 /** One extra pack: units and price in MXN before IVA (paid once, never expires, used after the month's UIA). */
 export const UIA_PACK = { units: 4_000, priceMxn: 490 } as const;
+/** Monthly price of each plan in MXN before IVA (the public /precios page and Mercado Pago charge these). */
+export const PLAN_PRICE_MXN = { free: 0, basic: 990, pro: 2_490, business: 5_990 } as const satisfies Record<TenantPlan, number>;
+/** IVA in Mexico. Prices are shown "+ IVA" and charged with IVA included. */
+export const IVA_RATE = 0.16;
+/** What Mercado Pago charges for a price before IVA, in centavos (990 -> 114840 = $1,148.40). */
+export const withIvaCents = (mxn: number): number => Math.round(mxn * 100 * (1 + IVA_RATE));
+export const MP_PLANS = ["basic", "pro", "business"] as const;
+export const isMpPlan = (p: unknown): p is "basic" | "pro" | "business" => typeof p === "string" && (MP_PLANS as readonly string[]).includes(p);
+/** Mercado Pago ids we store (preapproval ids are alphanumeric; payment ids are numeric). */
+export const MP_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 /** Hidden token guard per UIA (an answer uses ~3k tokens; this only stops abuse, customers never see tokens). */
 export const TOKENS_PER_UIA_GUARD = 8_000;
 export const PLANS: readonly TenantPlan[] = ["free", "basic", "pro", "business"];
@@ -278,3 +288,31 @@ export const planPatch = (plan: TenantPlan, backend: "sqlite" | "supabase") => (
 /** UIA left: unused monthly allowance plus the pack balance (both never negative). */
 export const uiaRemaining = (allowance: unknown, used: unknown, packBalance: unknown): number =>
   Math.max(0, nonNeg(allowance) - nonNeg(used)) + Math.max(0, Number(packBalance) || 0);
+
+// ---------------------------------------------------------------- Mercado Pago (both backends validate the same way)
+const MAX_MP_CENTS = 100_000_000;
+const isoOrNull = (v: unknown, field: string): string | null => {
+  if (v == null) return null;
+  if (typeof v !== "string" || !Number.isFinite(Date.parse(v))) throw new DataValidationError(field);
+  return new Date(v).toISOString();
+};
+const cents = (v: unknown, field: string): number => {
+  if (!Number.isInteger(v) || (v as number) <= 0 || (v as number) > MAX_MP_CENTS) throw new DataValidationError(field);
+  return v as number;
+};
+export function validateMpSubscriptionInput(s: MpSubscriptionInput): MpSubscriptionInput {
+  if (typeof s.preapprovalId !== "string" || !MP_ID_RE.test(s.preapprovalId)) throw new DataValidationError("preapprovalId");
+  if (!isMpPlan(s.plan)) throw new DataValidationError("plan");
+  if (typeof s.currency !== "string" || !CURRENCY_RE.test(s.currency)) throw new DataValidationError("currency");
+  return { preapprovalId: s.preapprovalId, plan: s.plan, amountCents: cents(s.amountCents, "amountCents"), currency: s.currency, livemode: s.livemode === true, createdBy: String(s.createdBy ?? "").slice(0, 80) };
+}
+export const isMpStatus = (v: unknown): v is MpSubscriptionStatus => typeof v === "string" && (MP_SUBSCRIPTION_STATUSES as readonly string[]).includes(v);
+export function validateMpPatch(p: MpSubscriptionPatch): MpSubscriptionPatch {
+  if (!isMpStatus(p.status)) throw new DataValidationError("status");
+  return { status: p.status, nextPaymentDate: isoOrNull(p.nextPaymentDate, "nextPaymentDate") };
+}
+export function validatePackOrderInput(o: MpPackOrderInput): MpPackOrderInput {
+  if (!Number.isInteger(o.units) || o.units <= 0 || o.units > 1_000_000) throw new DataValidationError("units");
+  if (typeof o.currency !== "string" || !CURRENCY_RE.test(o.currency)) throw new DataValidationError("currency");
+  return { units: o.units, amountCents: cents(o.amountCents, "amountCents"), currency: o.currency, livemode: o.livemode === true, createdBy: String(o.createdBy ?? "").slice(0, 80) };
+}

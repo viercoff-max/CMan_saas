@@ -3,8 +3,10 @@ import { getData } from "@/lib/data";
 import { hasRole } from "@/lib/auth/roles";
 import { billingVisibleTo } from "@/lib/billing/access";
 import { enforcePastDueGrace } from "@/lib/billing/webhook";
-import { getProPrice, publicBaseUrl, stripeMode, type ProPrice } from "@/lib/billing/stripe";
-import type { BillingOffer, TaxInfo, TenantBilling, TenantPlan } from "@/lib/data/types";
+import { billingEnabled, getProPrice, publicBaseUrl, stripeMode, type ProPrice } from "@/lib/billing/stripe";
+import type { BillingOffer, MpPackOrder, MpSubscription, TaxInfo, TenantBilling, TenantPlan } from "@/lib/data/types";
+import { mpEnabled, mpMode } from "@/lib/billing/mercadopago";
+import { enforceMpPlan } from "@/lib/billing/mp-flows";
 import { countConversationsThisMonth, renewalDate, uiaMeter, type UsageMeter } from "./usage";
 
 /** Conversations are counted from the newest rows; more than this shows as "N+" (see docs/REQUESTS.md). */
@@ -57,7 +59,7 @@ async function safe<T>(fn: () => Promise<T>): Promise<T | null> {
 
 /** `userId`: who is looking. With TEST keys only platform admins (or STRIPE_TEST_OPEN=1) see the payment screens. */
 export async function loadBillingView(tenantId: string, role: string, userId: string): Promise<BillingView> {
-  if (!(await billingVisibleTo(userId))) return NO_BILLING;
+  if (!billingEnabled() || !(await billingVisibleTo(userId))) return NO_BILLING; // Stripe only (BILLING_PROVIDER=stripe)
   const data = getData();
   await safe(() => enforcePastDueGrace(tenantId)); // a past_due subscription past its grace period loses the paid plan
   const [proPrice, billing, offer, tax] = await Promise.all([
@@ -68,4 +70,34 @@ export async function loadBillingView(tenantId: string, role: string, userId: st
   ]);
   // Payments need PUBLIC_URL (return pages): without it the buttons are not offered.
   return { enabled: true, proPrice, billing, offer, tax, canPay: publicBaseUrl() !== "", testMode: stripeMode() === "test" };
+}
+
+// ---------------------------------------------------------------- Mercado Pago (BILLING_PROVIDER=mercadopago)
+export interface MpView {
+  enabled: boolean;
+  /** The live subscription (authorized or paused), newest first. */
+  current: MpSubscription | null;
+  /** A checkout started in the last hour and not paid yet (the owner may come back from Mercado Pago). */
+  pending: MpSubscription | null;
+  packs: MpPackOrder[];
+  /** Fiscal data (owner / admin only). */
+  tax: TaxInfo | null;
+  canPay: boolean;
+  testMode: boolean;
+}
+export const NO_MP: MpView = { enabled: false, current: null, pending: null, packs: [], tax: null, canPay: false, testMode: false };
+
+export async function loadMpView(tenantId: string, role: string, userId: string, now: Date = new Date()): Promise<MpView> {
+  if (!mpEnabled() || !(await billingVisibleTo(userId))) return NO_MP;
+  const data = getData();
+  await safe(() => enforceMpPlan(tenantId, now)); // unpaid past the grace period / paid period over: back to Gratis
+  const [subs, packs, tax] = await Promise.all([
+    safe(() => data.mercadopago.subscriptions(tenantId)),
+    safe(() => data.mercadopago.packOrders(tenantId)),
+    hasRole(role, "admin") ? safe(() => data.billing.getTaxInfo(tenantId)) : Promise.resolve(null),
+  ]);
+  const list = subs ?? [];
+  const current = list.find((s) => s.status === "authorized" || s.status === "paused" || (s.status === "cancelled" && !!s.endsAt && Date.parse(s.endsAt) > now.getTime())) ?? null;
+  const pending = list.find((s) => s.status === "pending" && now.getTime() - Date.parse(s.createdAt) < 3_600_000) ?? null;
+  return { enabled: true, current, pending, packs: packs ?? [], tax, canPay: publicBaseUrl() !== "", testMode: mpMode() === "test" };
 }

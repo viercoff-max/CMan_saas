@@ -101,6 +101,15 @@ export const SCHEMA: Record<string, Spec> = {
   // tenant_id is nullable in Postgres (global rows); the fake's tenant FK check skips null tenant ids for this table.
   audit_log: { tenant: true, nullableTenant: true, unique: [pk("audit_log", ["id"])], defaults: () => ({ id: randomUUID(), actor_user_id: null, detail: "", created_at: now() }) },
   // Stripe billing (20261201120000_billing.sql). The CHECK constraints live in rules.ts (validate*), shared by both backends.
+  // 20261204140000_mercadopago.sql
+  mp_subscriptions: {
+    tenant: true, unique: [pk("mp_subscriptions", ["preapproval_id"])],
+    defaults: () => ({ status: "pending", next_payment_date: null, ends_at: null, livemode: false, created_by: "", created_at: now(), synced_at: null }),
+  },
+  mp_pack_orders: {
+    tenant: true, unique: [pk("mp_pack_orders", ["id"])],
+    defaults: () => ({ id: randomUUID(), status: "pending", payment_id: null, livemode: false, created_by: "", created_at: now(), paid_at: null }),
+  },
   tenant_billing: {
     tenant: true,
     unique: [pk("tenant_billing", ["tenant_id"]), uq("tenant_billing", ["stripe_customer_id"]), uq("tenant_billing", ["stripe_subscription_id"])],

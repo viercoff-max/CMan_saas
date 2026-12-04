@@ -241,10 +241,62 @@ cámbialo desde la consola si debe seguir con IA.
 - **Misma cuenta:** si alguien ya tenía cuenta con correo y entra con Google con el mismo correo, Supabase usa la misma
   cuenta, porque Google confirma el correo. No se duplica el negocio.
 
-**Pendiente:**
-- 3: Mercado Pago, incluida la tabla `tenant_billing` con `basic`.
+### 3: cobros con Mercado Pago (Stripe queda apagado)
+- **Qué hace:** con `BILLING_PROVIDER=mercadopago`, el dueño del negocio contrata Básico ($990), Pro ($2,490) o
+  Negocio ($5,990) + IVA desde «Plan y uso». Mercado Pago cobra cada mes y el plan cambia cuando Mercado Pago lo
+  aprueba. Los precios están en `PLAN_PRICE_MXN` (`src/lib/data/rules.ts`), que también usa `/precios`.
+  - **Cambio de plan:** se crea una suscripción nueva; al aprobarse, la anterior se cancela sola.
+  - **Cancelar:** botón con confirmación. Ya no se cobra y el plan sigue hasta la fecha del cobro siguiente; después
+    pasa a Gratis. No se borra nada.
+  - **Pago que falla:** Mercado Pago lo reintenta. Si sigue sin pagarse 14 días después de la fecha
+    (`BILLING_PAST_DUE_GRACE_DAYS`), el negocio pasa a Gratis.
+  - **Paquete de UIA:** 4,000 UIA por $490 + IVA, pago único, solo en planes de pago. Se acredita una sola vez por pago.
+  - **Datos fiscales:** el negocio los deja en «Plan y uso» y tú los ves en la consola, en la ficha del negocio.
+- **Seguridad:**
+  - El webhook verifica la firma `x-signature` y siempre vuelve a leer el estado en Mercado Pago, sin confiar en lo que
+    trae la notificación.
+  - Solo cambia el negocio dueño del id que guardamos nosotros.
+  - Revisamos la referencia, el monto y la moneda.
+- **Stripe:** el código sigue ahí, pero no hace nada sin `BILLING_PROVIDER=stripe`.
+- **Orden de publicación:**
+  1. Aplicar `supabase/migrations/20261204140000_mercadopago.sql` antes de desplegar (solo agrega tablas).
+  2. Correr `supabase/tests/mercadopago.sql` en un proyecto o rama de prueba (`npm test` no la corre).
+- **Lo que haces tú, primero con credenciales de prueba:**
+  1. En Mercado Pago Developers → «Tus integraciones»: crea una aplicación (pagos en línea, suscripciones).
+  2. En «Credenciales de prueba», copia el Access Token (`TEST-...`). Crea dos cuentas de prueba, una vendedora y una
+     compradora, para pagar sin dinero real.
+  3. En «Webhooks», en modo de prueba:
+     - URL: `https://holaconversa.com/api/webhooks/mercadopago`.
+     - Eventos: «Pagos» (`payment`), «Planes y suscripciones» (`subscription_preapproval`) y
+       `subscription_authorized_payment`.
+     - Copia la «clave secreta».
+  4. En Vercel:
+     - `BILLING_PROVIDER=mercadopago`, `MP_ACCESS_TOKEN` y `MP_WEBHOOK_SECRET`.
+     - Con `PUBLIC_URL=https://holaconversa.com`.
+     - Despliega. Con `TEST-` solo los administradores de la plataforma ven los botones, salvo con
+       `BILLING_TEST_OPEN=1`.
+  5. Prueba con la compradora:
+     - Contratar Básico, cambiar a Pro, cancelar y comprar un paquete.
+     - Revisa la ficha del negocio en la consola.
+  6. Para producción, repite los pasos 2 a 4 con las credenciales de producción (`APP_USR-...`) y el webhook de
+     producción, y quita `BILLING_TEST_OPEN`.
+- **A mano:**
+  - **Factura (CFDI):** se emite con los datos fiscales de la consola. Mercado Pago solo manda su comprobante.
+  - **Reembolso de un paquete:** se hace en el panel de Mercado Pago. Las UIA ya acreditadas no se quitan solas; si
+    hace falta, ajústalas con «Regalar UIA».
+  - **Antes de borrar un negocio que paga:** cancela su suscripción, desde su «Plan y uso» o en Mercado Pago.
+- **No verificado:** nada se probó contra Mercado Pago real. Los pagos se probaron con un Mercado Pago simulado en las
+  pruebas. Falta confirmar con credenciales de prueba:
+  - el formato real de las notificaciones y de la firma;
+  - el campo `next_payment_date`;
+  - que el link de pago de la suscripción acepte cuentas de prueba.
+- **Stripe, si se vuelve a usar:** su migración `20261201120000_billing.sql` todavía no acepta el plan `basic`.
 
-## Suscripciones mensuales con Stripe (rama `feat/stripe-billing`, sin publicar)
+**Pendiente:**
+- Aplicar los límites del plan Gratis (1 canal, 2 personas, 500 conversaciones, 30 días).
+
+## Suscripciones mensuales con Stripe (rama `feat/stripe-billing`, sin publicar; APAGADO desde el 2026-12-04)
+> Desde el 2026-12-04 el proveedor es Mercado Pago (arriba). Stripe solo se enciende con `BILLING_PROVIDER=stripe`.
 Plan completo: `docs/PLAN-2026-12-01-stripe-suscripciones.md`. **Sin `STRIPE_SECRET_KEY` la plataforma funciona
 exactamente como hoy** («Contactar con un agente de ventas», sin botones de pago); solo Gratis deja de tener el botón de
 ventas. Modelo: **Pro** con precio fijo (el dueño del negocio se suscribe con tarjeta desde «Plan y uso»), **Negocio**

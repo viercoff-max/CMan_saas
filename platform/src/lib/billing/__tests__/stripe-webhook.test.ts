@@ -21,12 +21,12 @@ import { enforcePastDueGrace } from "../webhook";
 const SECRET = "whsec_test_secret_for_unit_tests_0123456789";
 const PRO = "price_test_pro";
 const BIZ_PRODUCT = "prod_test_business";
-const ENV_KEYS = ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID", "STRIPE_BUSINESS_PRODUCT_ID", "AI_CAP_PRO", "AI_CAP_BUSINESS", "BILLING_PAST_DUE_GRACE_DAYS"] as const;
+const ENV_KEYS = ["BILLING_PROVIDER", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID", "STRIPE_BUSINESS_PRODUCT_ID", "AI_CAP_PRO", "AI_CAP_BUSINESS", "BILLING_PAST_DUE_GRACE_DAYS"] as const;
 const saved: Record<string, string | undefined> = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 
 function configure(on = true, key = "sk_test_dummy_key_not_real") {
   for (const k of ENV_KEYS) delete process.env[k];
-  if (on) Object.assign(process.env, { STRIPE_SECRET_KEY: key, STRIPE_WEBHOOK_SECRET: SECRET, STRIPE_PRO_PRICE_ID: PRO, STRIPE_BUSINESS_PRODUCT_ID: BIZ_PRODUCT });
+  if (on) Object.assign(process.env, { BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: key, STRIPE_WEBHOOK_SECRET: SECRET, STRIPE_PRO_PRICE_ID: PRO, STRIPE_BUSINESS_PRODUCT_ID: BIZ_PRODUCT });
 }
 afterAll(() => { for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
 

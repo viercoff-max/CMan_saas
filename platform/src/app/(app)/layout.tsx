@@ -16,6 +16,7 @@ import { BillingBanner } from "./BillingBanner";
 import { billingVisibleTo } from "@/lib/billing/access";
 import { enforcePastDueGrace } from "@/lib/billing/webhook";
 import { getData } from "@/lib/data";
+import { enforceMpPlanCached } from "@/lib/billing/mp-flows";
 
 export const dynamic = "force-dynamic";
 
@@ -40,7 +41,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       await enforcePastDueGrace(session.tenantId).catch(() => false);
       return (await getData().billing.get(session.tenantId))?.status ?? null;
     }).catch(() => null),
-    getData().tenants.get(session.tenantId).then((x) => x?.plan ?? null).catch(() => null),
+    // Mercado Pago: a plan whose paid period ran out goes back to Gratis before the shell shows it (cached).
+    enforceMpPlanCached(session.tenantId).then(() => getData().tenants.get(session.tenantId)).then((x) => x?.plan ?? null).catch(() => null),
   ]);
   const waiting = counts.needs_human;
 

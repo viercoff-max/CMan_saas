@@ -24,6 +24,7 @@ import { isAffirmative, isComplaint, isGreetingOnly, isNegative, looksLikeInject
 import { validateReply } from "./validate";
 import { isLegacyDefault } from "../context/settings";
 import { menuStep } from "../menu/step";
+import { enforceMpPlanCached } from "../billing/mp-flows";
 
 // Re-export pure helpers (handy for tests and other modules).
 export { detectActionRequest, detectEscalation } from "./escalate";
@@ -221,6 +222,8 @@ async function pipeline(ctx: Ctx): Promise<EngineReply> {
 
 /** The tenant's plan; null when it cannot be read (no tenants row, e.g. engine unit tests): the AI path decides then. */
 async function planOf(tenantId: string): Promise<string | null> {
+  // Mercado Pago: a plan whose paid period ran out goes back to Gratis first (cached, no-op without Mercado Pago).
+  await enforceMpPlanCached(tenantId);
   try { return (await getData().tenants.get(tenantId))?.plan ?? null; } catch { return null; }
 }
 
