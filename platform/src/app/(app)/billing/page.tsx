@@ -146,14 +146,18 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
           <p className="mt-1 text-sm text-muted">{t("admin.body")}</p>
           {planSet === "1" && <p className="mt-3 text-sm text-ink" role="status" data-testid="admin-plan-done">{t("admin.done", { plan: planName(u.plan) })}</p>}
           {planSet === "0" && <p className="mt-3 text-sm text-danger" role="alert">{t("admin.failed")}</p>}
-          <form action={adminPlanAction} className="mt-4 flex flex-wrap gap-2">
-            {pc.plans.map((p) => (
-              <Button key={p.id} type="submit" name="plan" value={p.id} variant={p.id === u.plan ? "primary" : "secondary"}
-                disabled={p.id === u.plan} aria-pressed={p.id === u.plan}>
-                {p.name}
-              </Button>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {pc.plans.map((p) => p.id === u.plan ? (
+              <span key={p.id} className="inline-flex min-h-11 items-center rounded-full border-2 border-brand px-4 text-sm font-semibold text-ink" aria-current="true">
+                {p.name} · {t("plan.yours")}
+              </span>
+            ) : (
+              <form key={p.id} action={adminPlanAction}>
+                <input type="hidden" name="plan" value={p.id} />
+                <Button type="submit" variant="secondary">{p.name}</Button>
+              </form>
             ))}
-          </form>
+          </div>
         </section>
       )}
 

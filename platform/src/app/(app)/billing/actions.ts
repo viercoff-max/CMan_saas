@@ -77,6 +77,7 @@ export async function adminPlanAction(form: FormData): Promise<void> {
   const s = await requireRole("agent");
   if ((await getData().platformAdmins.isPlatformAdmin(s.userId).catch(() => false)) !== true) redirect("/billing");
   const r = await changePlan(s.tenantId, String(form.get("plan") ?? ""), "courtesy");
+  if (!r.ok) console.warn(`[billing] admin plan change refused: ${r.error}`); // a short code only
   revalidatePath("/billing");
   redirect(r.ok ? "/billing?plan_set=1" : "/billing?plan_set=0");
 }
