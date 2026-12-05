@@ -33,7 +33,7 @@ import { describeEvent } from "../format";
 import { consoleDict } from "../console-dict";
 import { makeT } from "@/lib/i18n";
 
-const ENV_KEYS = ["STRIPE_SECRET_KEY", "STRIPE_PRO_PRICE_ID", "STRIPE_BUSINESS_PRODUCT_ID", "STRIPE_WEBHOOK_SECRET", "PLATFORM_ADMIN_EMAILS"] as const;
+const ENV_KEYS = ["BILLING_PROVIDER", "STRIPE_SECRET_KEY", "STRIPE_PRO_PRICE_ID", "STRIPE_BUSINESS_PRODUCT_ID", "STRIPE_WEBHOOK_SECRET", "PLATFORM_ADMIN_EMAILS"] as const;
 const saved: Record<string, string | undefined> = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 afterAll(() => { for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
 
@@ -45,7 +45,7 @@ const notFound = async (run: () => Promise<unknown>) => (await run().then(() => 
 
 let pricesCreated: Record<string, unknown>[], pricesUpdated: unknown[][];
 function stripeOn(opts: { product?: boolean; mode?: "test" | "live" } = {}) {
-  Object.assign(process.env, { STRIPE_SECRET_KEY: opts.mode === "live" ? "sk_live_dummy_not_real" : "sk_test_dummy_not_real", STRIPE_PRO_PRICE_ID: "price_pro_console" });
+  Object.assign(process.env, { BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: opts.mode === "live" ? "sk_live_dummy_not_real" : "sk_test_dummy_not_real", STRIPE_PRO_PRICE_ID: "price_pro_console" });
   if (opts.product === false) delete process.env.STRIPE_BUSINESS_PRODUCT_ID; else process.env.STRIPE_BUSINESS_PRODUCT_ID = "prod_biz_console";
   pricesCreated = []; pricesUpdated = [];
   setStripeForTests({
@@ -60,7 +60,7 @@ function stripeOff() { for (const k of ENV_KEYS) if (k !== "PLATFORM_ADMIN_EMAIL
 
 /** A platform admin: a user of tenant `admin.tenantId` whose e-mail is in PLATFORM_ADMIN_EMAILS (SQLite mode). */
 let admin: TestTenant;
-async function business(name: string) { return newTenant(name); }
+async function business(name: string) { return newTenant(name, { plan: "free" }); }
 beforeEach(async () => {
   stripeOff();
   admin = await newTenant("Plataforma");
@@ -154,17 +154,17 @@ describe("overview, filters and the business page", () => {
   it("Settings reports Stripe as a boolean state, never a key", async () => {
     const st = (env: Record<string, string>) => Object.fromEntries(integrationStatus(env).map((i) => [i.key, i.state]));
     expect(st({}).stripe).toBe("missing");
-    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz" }).stripe).toBe("warn");
-    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz" }).stripe).toBe("warn");
-    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz", STRIPE_PRO_PRICE_ID: "price_1" }).stripe).toBe("warn"); // no PUBLIC_URL
-    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz", STRIPE_PRO_PRICE_ID: "price_1", PUBLIC_URL: "http://holaconversa.com" }).stripe).toBe("warn"); // not https
-    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz", STRIPE_PRO_PRICE_ID: "price_1", PUBLIC_URL: "https://holaconversa.com" }).stripe).toBe("ok");
+    expect(st({ BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_zzz" }).stripe).toBe("warn");
+    expect(st({ BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz" }).stripe).toBe("warn");
+    expect(st({ BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz", STRIPE_PRO_PRICE_ID: "price_1" }).stripe).toBe("warn"); // no PUBLIC_URL
+    expect(st({ BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz", STRIPE_PRO_PRICE_ID: "price_1", PUBLIC_URL: "http://holaconversa.com" }).stripe).toBe("warn"); // not https
+    expect(st({ BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_WEBHOOK_SECRET: "whsec_zzz", STRIPE_PRO_PRICE_ID: "price_1", PUBLIC_URL: "https://holaconversa.com" }).stripe).toBe("ok");
     // Negocio quotes need their own product id.
     expect(st({}).stripeBusiness).toBe("missing");
-    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz" }).stripeBusiness).toBe("warn");
-    expect(st({ STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_BUSINESS_PRODUCT_ID: "prod_1" }).stripeBusiness).toBe("ok");
-    expect(JSON.stringify(integrationStatus({ STRIPE_SECRET_KEY: "sk_test_zzz" }))).not.toContain("zzz");
-    const v = await loadSettings(new Date(), { STRIPE_SECRET_KEY: "sk_test_zzz" });
+    expect(st({ BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_zzz" }).stripeBusiness).toBe("warn");
+    expect(st({ BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_zzz", STRIPE_BUSINESS_PRODUCT_ID: "prod_1" }).stripeBusiness).toBe("ok");
+    expect(JSON.stringify(integrationStatus({ BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_zzz" }))).not.toContain("zzz");
+    const v = await loadSettings(new Date(), { BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_zzz" });
     expect(JSON.stringify(v)).not.toContain("sk_test_zzz");
   });
 });

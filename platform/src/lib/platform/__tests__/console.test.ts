@@ -27,6 +27,7 @@ const h = vi.hoisted(() => ({
   priceWrites: [] as { price: ModelPrice; by: string }[],
   aiFails: false,
   leadQueries: [] as unknown[],
+  packs: [] as { tenantId: string; units: number; source: string; createdBy?: string | null }[],
 }));
 
 vi.mock("next/navigation", () => ({
@@ -60,7 +61,7 @@ vi.mock("@/lib/demo/business", () => ({
 }));
 
 const NOW = new Date("2026-11-23T12:00:00Z");
-const base = { members: 2, connectedChannels: 1, aiMonthlyTokenCap: 100_000, createdAt: "2026-09-01T00:00:00Z" } as const;
+const base = { members: 2, connectedChannels: 1, aiMonthlyTokenCap: 100_000, aiMonthlyUia: 0, createdAt: "2026-09-01T00:00:00Z" } as const;
 const TENANTS: TenantOverview[] = [
   { ...base, id: "t-a", name: "Panadería Uno", slug: "panaderia-uno", plan: "pro", status: "active", conversationsThisMonth: 12, aiTokensThisMonth: 42_000 },
   { ...base, id: "t-b", name: "Taller Dos", slug: "taller-dos", plan: "free", status: "suspended", conversationsThisMonth: 0, aiTokensThisMonth: 0 },
@@ -68,7 +69,7 @@ const TENANTS: TenantOverview[] = [
   { ...base, id: "t-d", name: "Demo Moda", slug: "demo-abc", plan: "free", status: "active", conversationsThisMonth: 1, aiTokensThisMonth: 85_000, createdAt: "2026-11-22T00:00:00Z" },
 ];
 const STATS: PlatformStats = {
-  tenants: { total: 4, active: 3, suspended: 1, deleted: 0, free: 3, pro: 1, business: 0 },
+  tenants: { total: 4, active: 3, suspended: 1, deleted: 0, free: 3, basic: 0, pro: 1, business: 0 },
   byDay: [{ day: "2026-11-22", count: 3 }, { day: "2026-11-23", count: 5 }],
   waiting: 4, urgent: 1, urgentTenants: 1, oldestUrgentAt: "2026-11-23T11:35:00Z",
   channels: [{ channel: "telegram", status: "connected", count: 3 }, { channel: "whatsapp", status: "error", count: 1 }],
@@ -147,6 +148,15 @@ vi.mock("@/lib/data", () => ({
       setModelPrice: async (price: ModelPrice, by: string) => { h.calls.push("platform.setModelPrice"); h.priceWrites.push({ price, by }); },
     },
     audit: { log: async (tenantId: string, actor: string, action: string, detail = "") => { h.audit.push({ tenantId, actor, action, detail }); } },
+    usage: {
+      uia: async (tenantId: string) => {
+        h.calls.push(`usage.uia:${tenantId}`);
+        const packBalance = h.packs.filter((k) => k.tenantId === tenantId).reduce((n, k) => n + k.units, 0);
+        return { allowance: 12_000, used: 9_000, packBalance, remaining: 3_000 + packBalance };
+      },
+      uiaPacks: async (tenantId: string) => h.packs.filter((k) => k.tenantId === tenantId).map((k, i) => ({ id: `k${i}`, units: k.units, source: k.source, createdAt: "2026-11-23T10:00:00Z" })),
+      addUiaPack: async (tenantId: string, p: { units: number; source: string; createdBy?: string | null }) => { h.calls.push("usage.addUiaPack"); h.packs.push({ tenantId, ...p }); return { added: true }; },
+    },
     billing: { get: async () => null, listSubscribed: async () => [] },
     salesLeads: {
       list: async (q: { status?: string; plan?: string } = {}) => { h.calls.push("platform.leads"); h.leadQueries.push(q); return LEADS.filter((l) => (!q.status || l.status === q.status) && (q.plan === undefined || l.plan === q.plan)); },
@@ -159,7 +169,7 @@ vi.mock("@/lib/data", () => ({
 
 import {
   buildAlerts, changePlan, deleteDemoTenant, integrationStatus, isInactive, liftLegalHold, loadAuditLog, loadCompliance,
-  loadOverview, loadSales, loadSettings, loadTenantDetail, loadTenants, matchesFilter, parseFilter, parsePlan, projectMonth, reactivateTenant, setAiCap, setModelPrice,
+  grantUia, loadOverview, loadSales, loadSettings, loadTenantDetail, loadTenants, matchesFilter, parseFilter, parsePlan, projectMonth, reactivateTenant, setAiCap, setModelPrice,
   suspendTenant, setLeadStatus, deleteLead, type TenantRow,
 } from "@/lib/platform/console";
 import { actorLabel, describeEvent } from "@/lib/platform/format";
@@ -172,7 +182,7 @@ import AuditPage from "@/app/(platform)/platform/audit/page";
 import SettingsPage from "@/app/(platform)/platform/settings/page";
 import SalesPage from "@/app/(platform)/platform/sales/page";
 import TenantsPage from "@/app/(platform)/platform/tenants/page";
-import { setModelPriceAction } from "@/app/(platform)/platform/actions";
+import { grantUiaAction, setModelPriceAction } from "@/app/(platform)/platform/actions";
 
 const session = (userId: string, role: "owner" | "admin" | "agent"): AuthState => ({
   status: "ok", session: { userId, tenantId: "t-a", role, name: "Persona", email: `${userId}@example.test`, tenants: [{ id: "t-a", name: "Panadería Uno", role }] },
@@ -185,14 +195,14 @@ beforeEach(() => {
   h.auth = { status: "anonymous" };
   h.admins = new Set(["u-platform"]);
   h.calls = []; h.audit = []; h.updates = []; h.lifts = []; h.windows = new Map(); h.demo = new Set(["t-d"]); h.deleted = [];
-  h.tenantList = null; h.aiArgs = []; h.priceWrites = []; h.aiFails = false; h.leadQueries = [];
+  h.tenantList = null; h.aiArgs = []; h.priceWrites = []; h.aiFails = false; h.leadQueries = []; h.packs = [];
 });
 
 describe("access (cross-tenant negative)", () => {
   const everything = () => [
     loadOverview({}, NOW), loadTenants({}, NOW), loadTenantDetail("t-a", NOW), loadCompliance(NOW), loadAuditLog(NOW), loadSettings(NOW, {}),
     suspendTenant("t-a", "payment", "panaderia-uno"), reactivateTenant("t-b"), changePlan("t-a", "business", "upgrade"),
-    setAiCap("t-a", 5, "season"), deleteDemoTenant("t-d", "demo-abc"), liftLegalHold("t-a", "c-1", "resolved"),
+    setAiCap("t-a", 5, "season"), grantUia("t-a", 4000, "courtesy"), deleteDemoTenant("t-d", "demo-abc"), liftLegalHold("t-a", "c-1", "resolved"),
     loadSales(), loadSales("new", "pro"), setLeadStatus("l-1", "contacted"), deleteLead("l-1"),
     setModelPrice({ model: "claude-haiku-5-5", label: "x", input: 1, cacheWrite: 1, cacheRead: 1, output: 1 }),
     loadTenants({ plan: "pro" }, NOW), setModelPriceAction({ model: "claude-haiku-5-5", label: "x", input: 1, cacheWrite: 1, cacheRead: 1, output: 1 }),
@@ -205,6 +215,7 @@ describe("access (cross-tenant negative)", () => {
       expect(h.audit).toEqual([]);
       expect(h.updates).toEqual([]);
       expect(h.priceWrites).toEqual([]);
+      expect(h.packs).toEqual([]); // no UIA granted
       expect(h.aiArgs).toEqual([]); // no AI usage read (cross-tenant) before the admin check
     });
   }
@@ -236,6 +247,21 @@ describe("actions (platform admin)", () => {
     expect(h.audit.map((a) => [a.action, a.detail])).toEqual([
       ["platform.tenant.reactivated", ""], ["platform.tenant.plan", "pro>business upgrade"], ["platform.tenant.ai_cap", "100000>3000000 season"],
     ]);
+  });
+
+  it("gift UIA: whole units 1..40,000 and a known reason, only to an existing business; a pack of THAT business, audited as codes", async () => {
+    for (const bad of [0, -1, 1.5, 40_001, Number.NaN]) expect(await grantUia("t-a", bad, "courtesy"), String(bad)).toEqual({ ok: false, error: "invalid" });
+    expect(await grantUia("t-a", 4000, "because")).toEqual({ ok: false, error: "invalid" });
+    expect(await grantUia("nope", 4000, "courtesy")).toEqual({ ok: false, error: "not_found" });
+    expect(h.packs).toEqual([]);
+    expect(await grantUia("t-a", 4000, "courtesy")).toEqual({ ok: true });
+    expect(h.packs).toEqual([{ tenantId: "t-a", units: 4000, source: "grant", createdBy: "u-platform" }]);
+    expect(h.audit).toEqual([{ tenantId: "t-a", actor: "u-platform", action: "platform.tenant.uia_grant", detail: "4000 courtesy" }]);
+    const t = makeT(consoleDict, "es");
+    expect(describeEvent("platform.tenant.uia_grant", "4000 courtesy", t)).toMatch(/^Regaló UIA · 4(\.0)?\s?k UIA · /);
+    expect(await grantUiaAction({ tenantId: "t-b", units: "4000", reason: "courtesy" })).toEqual({ ok: false, error: "invalid" }); // zod: a number
+    expect(await grantUiaAction({ tenantId: "t-b", units: 100, reason: "season" })).toEqual({ ok: true });
+    expect(h.packs.map((k) => k.tenantId)).toEqual(["t-a", "t-b"]);
   });
 
   it("delete demo: only demos, with the typed address", async () => {
@@ -402,8 +428,8 @@ describe("loaders and pages (platform admin)", () => {
     expect((await loadTenants({ plan: "pro", q: "taller" }, NOW)).items).toEqual([]);
     // counts per plan honour the status filter and the search; status counts honour the plan
     const v = await loadTenants({ filter: "suspended" }, NOW);
-    expect(v.planCounts).toEqual({ all: 1, free: 1, pro: 0, business: 0 });
-    expect((await loadTenants({}, NOW)).planCounts).toEqual({ all: 4, free: 3, pro: 1, business: 0 });
+    expect(v.planCounts).toEqual({ all: 1, free: 1, basic: 0, pro: 0, business: 0 });
+    expect((await loadTenants({}, NOW)).planCounts).toEqual({ all: 4, free: 3, basic: 0, pro: 1, business: 0 });
     expect((await loadTenants({ plan: "pro" }, NOW)).counts).toMatchObject({ all: 1, suspended: 0 });
   });
 
@@ -427,6 +453,10 @@ describe("loaders and pages (platform admin)", () => {
     expect(page).not.toContain("agente-secreto@example.test");
     expect(page).toContain("Cambió el tope de IA · 2M → 3M · Temporada alta");
     expect(page).toContain("Suspender");
+    expect(page).toContain("Regalar UIA");
+    expect(page).toContain("9,000 de 12,000 del plan · paquetes 0 · quedan 3,000");
+    expect(h.calls).toContain("usage.uia:t-a");
+    expect(h.calls.filter((c) => c.startsWith("usage.uia:") && c !== "usage.uia:t-a")).toEqual([]); // only this business
     // This business's own AI by model: only t-a's rows were read (never the platform-wide ones).
     expect(h.aiArgs).toEqual([{ tenantId: "t-a", months: 1 }]);
     expect(page).toContain("IA de este mes por modelo");

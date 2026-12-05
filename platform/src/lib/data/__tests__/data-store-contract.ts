@@ -36,7 +36,12 @@ const sid = (p: string) => `${p}_${randomUUID().replace(/-/g, "")}`;
 export function defineDataStoreContract(t: ContractTarget): void {
   describe(`DataStore contract [${t.name}]`, () => {
     let data: DataStore;
-    const newTenant = async (p: string, name = p) => data.tenants.ensure(tenantKey(p), name);
+    // Contract tenants get some UIA so the token budget is what these tests measure (a tenant with 0 UIA has no AI).
+    const newTenant = async (p: string, name = p) => {
+      const id = await data.tenants.ensure(tenantKey(p), name);
+      await data.platform.updateTenant(id, { aiMonthlyUia: 1_000 });
+      return id;
+    };
     // Default monthly AI cap of a new tenant: Supabase self-serve 300k (M3 migration), SQLite on-prem 2M.
     const CAP = () => (data.backend === "supabase" ? SUPABASE_FREE_TOKEN_CAP : TENANT_DEFAULTS.aiMonthlyTokenCap);
     beforeEach(() => { data = t.store(); });
@@ -48,8 +53,8 @@ export function defineDataStoreContract(t: ContractTarget): void {
       let bCustomer = "", bSub = "", bPrice = "";
 
       beforeEach(async () => {
-        A = await data.tenants.ensure(tenantKey("ta"), "Tenant A");
-        B = await data.tenants.ensure(tenantKey("tb"), "Tenant B");
+        A = await newTenant("ta", "Tenant A");
+        B = await newTenant("tb", "Tenant B");
         if (t.addMember) await t.addMember(B, `b-${randomUUID()}@example.test`, "B admin");
 
         await data.settings.save(B, { agentName: "Bot B", handoffEmail: "ops@b.test", toneLevel: 5 });
@@ -363,6 +368,64 @@ export function defineDataStoreContract(t: ContractTarget): void {
       });
     });
 
+    describe("mercadopago (subscriptions and UIA pack orders)", () => {
+      const pre = () => `pre_${randomUUID().replace(/-/g, "")}`;
+      const subIn = (preapprovalId: string, plan: "basic" | "pro" | "business" = "basic") => ({ preapprovalId, plan, amountCents: 114840, currency: "mxn", livemode: false, createdBy: "owner-1" });
+      it("subscriptions: create, conflict on a reused id, compare-and-set sync, ends_at, invalid input", async () => {
+        const T = await newTenant("mp-sub");
+        const id = pre();
+        expect(await data.mercadopago.subscriptions(T)).toEqual([]);
+        expect(await data.mercadopago.createSubscription(T, subIn(id))).toMatchObject({ preapprovalId: id, tenantId: T, plan: "basic", status: "pending", amountCents: 114840, currency: "mxn", endsAt: null, syncedAt: null });
+        await expect(data.mercadopago.createSubscription(T, subIn(id))).rejects.toBeInstanceOf(DataConflictError);
+        await expect(data.mercadopago.createSubscription(T, subIn("bad id!"))).rejects.toBeInstanceOf(DataValidationError);
+        await expect(data.mercadopago.createSubscription(T, { ...subIn(pre()), plan: "free" as never })).rejects.toBeInstanceOf(DataValidationError);
+        await expect(data.mercadopago.createSubscription(T, { ...subIn(pre()), amountCents: 0 })).rejects.toBeInstanceOf(DataValidationError);
+        expect(await data.mercadopago.findSubscriptionTenant(id)).toBe(T);
+        expect(await data.mercadopago.findSubscriptionTenant(pre())).toBeNull();
+        const next = "2027-01-04T00:00:00.000Z";
+        const t1 = "2026-12-04T10:00:00.000Z", t0 = "2026-12-04T09:00:00.000Z";
+        expect(await data.mercadopago.applySubscriptionSync(T, id, { status: "authorized", nextPaymentDate: next }, t1)).toBe(true);
+        // An older read never overwrites a newer one.
+        expect(await data.mercadopago.applySubscriptionSync(T, id, { status: "pending", nextPaymentDate: null }, t0)).toBe(false);
+        await expect(data.mercadopago.applySubscriptionSync(T, id, { status: "nope" as never, nextPaymentDate: null }, t1)).rejects.toBeInstanceOf(DataValidationError);
+        await data.mercadopago.setEndsAt(T, id, next);
+        const [row] = await data.mercadopago.subscriptions(T);
+        expect(row).toMatchObject({ status: "authorized", nextPaymentDate: next, endsAt: next, syncedAt: t1 });
+      });
+      it("pack orders: create, find by our id, paid once", async () => {
+        const T = await newTenant("mp-pack");
+        const o = await data.mercadopago.createPackOrder(T, { units: 4000, amountCents: 56840, currency: "mxn", livemode: false, createdBy: "owner-1" });
+        expect(o).toMatchObject({ tenantId: T, units: 4000, amountCents: 56840, status: "pending", paymentId: null, paidAt: null });
+        await expect(data.mercadopago.createPackOrder(T, { units: 0, amountCents: 56840, currency: "mxn", livemode: false, createdBy: "x" })).rejects.toBeInstanceOf(DataValidationError);
+        expect(await data.mercadopago.findPackOrder(o.id)).toMatchObject({ id: o.id, tenantId: T });
+        expect(await data.mercadopago.findPackOrder(randomUUID())).toBeNull();
+        expect(await data.mercadopago.findPackOrder("not-a-uuid")).toBeNull();
+        expect(await data.mercadopago.markPackPaid(T, o.id, "123456789")).toBe(true);
+        expect(await data.mercadopago.markPackPaid(T, o.id, "987654321")).toBe(false); // the first payment id stays
+        expect((await data.mercadopago.packOrders(T))[0]).toMatchObject({ id: o.id, status: "paid", paymentId: "123456789" });
+      });
+      it("A cannot read or change B's subscriptions or pack orders (cross-tenant negative)", async () => {
+        const A = await newTenant("mp-a"), B = await newTenant("mp-b");
+        const bId = pre();
+        await data.mercadopago.createSubscription(B, subIn(bId, "pro"));
+        const bOrder = await data.mercadopago.createPackOrder(B, { units: 4000, amountCents: 56840, currency: "mxn", livemode: false, createdBy: "b" });
+        expect(await data.mercadopago.subscriptions(A)).toEqual([]);
+        expect(await data.mercadopago.packOrders(A)).toEqual([]);
+        // As A, with B's ids: nothing changes.
+        expect(await data.mercadopago.applySubscriptionSync(A, bId, { status: "authorized", nextPaymentDate: null }, new Date().toISOString())).toBe(false);
+        await data.mercadopago.setEndsAt(A, bId, "2030-01-01T00:00:00.000Z");
+        expect(await data.mercadopago.markPackPaid(A, bOrder.id, "111")).toBe(false);
+        // A reusing B's preapproval id is a conflict, never a takeover.
+        await expect(data.mercadopago.createSubscription(A, subIn(bId))).rejects.toBeInstanceOf(DataConflictError);
+        const [bSub] = await data.mercadopago.subscriptions(B);
+        expect(bSub).toMatchObject({ tenantId: B, status: "pending", endsAt: null, syncedAt: null });
+        expect((await data.mercadopago.packOrders(B))[0]).toMatchObject({ status: "pending", paymentId: null });
+        // The routing lookups name the owner exactly.
+        expect(await data.mercadopago.findSubscriptionTenant(bId)).toBe(B);
+        expect((await data.mercadopago.findPackOrder(bOrder.id))?.tenantId).toBe(B);
+      });
+    });
+
     describe("billing (Stripe subscriptions)", () => {
       it("stores the customer once, keeps the first one, and routes it back to its tenant", async () => {
         const T = await newTenant("bil"), U = await newTenant("bil2");
@@ -601,6 +664,79 @@ export function defineDataStoreContract(t: ContractTarget): void {
         expect(await data.usage.remaining(T, new Date("2000-01-20T00:00:00Z"))).toBe(0);
         expect(await data.usage.remaining(T)).toBe(CAP() - 2000);
         expect(await data.usage.remaining(randomUUID())).toBe(0);
+      });
+
+      it("UIA: monthly allowance first, then packs (never expire); 0 UIA left blocks the token budget too", async () => {
+        const T = await newTenant("uia");
+        await data.platform.updateTenant(T, { aiMonthlyUia: 3 });
+        const jan = new Date("2000-01-10T00:00:00Z"), feb = new Date("2000-02-10T00:00:00Z");
+        expect(await data.usage.uia(T, jan)).toEqual({ allowance: 3, used: 0, packBalance: 0, remaining: 3 });
+        for (let i = 0; i < 2; i++) await data.usage.record(T, { inputTokens: 10, outputTokens: 5, requests: 1 }, jan);
+        expect(await data.usage.uia(T, jan)).toEqual({ allowance: 3, used: 2, packBalance: 0, remaining: 1 });
+        expect(await data.usage.remaining(T, jan)).toBeGreaterThan(0);
+        for (let i = 0; i < 2; i++) await data.usage.record(T, { inputTokens: 10, outputTokens: 5, requests: 1 }, jan); // 1 over
+        expect((await data.usage.uia(T, jan)).remaining).toBe(0);
+        expect(await data.usage.remaining(T, jan)).toBe(0); // the engine hands off: no UIA left
+        // A pack: credited once per ref (a payment id), the overflow above is taken from it.
+        expect(await data.usage.addUiaPack(T, { units: 10, source: "purchase", ref: `pay-${T}` }, jan)).toEqual({ added: true });
+        expect(await data.usage.addUiaPack(T, { units: 10, source: "purchase", ref: `pay-${T}` }, jan)).toEqual({ added: false });
+        expect(await data.usage.uia(T, jan)).toEqual({ allowance: 3, used: 4, packBalance: 9, remaining: 9 });
+        expect(await data.usage.remaining(T, jan)).toBeGreaterThan(0);
+        await data.usage.record(T, { inputTokens: 10, outputTokens: 5, requests: 1 }, jan);
+        expect((await data.usage.uia(T, jan)).packBalance).toBe(8);
+        // Next month: the monthly UIA start again and the pack balance carries over.
+        expect(await data.usage.uia(T, feb)).toEqual({ allowance: 3, used: 0, packBalance: 8, remaining: 11 });
+        await data.usage.record(T, { inputTokens: 10, outputTokens: 5, requests: 1 }, feb);
+        expect(await data.usage.uia(T, feb)).toEqual({ allowance: 3, used: 1, packBalance: 8, remaining: 10 });
+        // Grants without a ref are separate entries; the list is the tenant's own, newest first.
+        expect(await data.usage.addUiaPack(T, { units: 5, source: "grant", createdBy: "admin" }, feb)).toEqual({ added: true });
+        expect((await data.usage.uiaPacks(T)).map((x) => [x.units, x.source])).toEqual([[5, "grant"], [10, "purchase"]]);
+        for (const bad of [0, -1, 1.5, 1_000_001, Number.NaN]) {
+          await expect(data.usage.addUiaPack(T, { units: bad, source: "grant" })).rejects.toBeInstanceOf(DataValidationError);
+        }
+        await expect(data.usage.addUiaPack(T, { units: 1, source: "gift" as never })).rejects.toBeInstanceOf(DataValidationError);
+        // Unknown tenant: nothing at all.
+        expect(await data.usage.uia(data.backend === "supabase" ? randomUUID() : `nope-${randomUUID()}`)).toEqual({ allowance: 0, used: 0, packBalance: 0, remaining: 0 });
+      });
+
+      it("UIA packs never cross tenants: B does not see, spend or re-credit A's pack", async () => {
+        const A = await newTenant("uiaa"), B = await newTenant("uiab");
+        await data.platform.updateTenant(A, { aiMonthlyUia: 0 });
+        await data.platform.updateTenant(B, { aiMonthlyUia: 0 });
+        const ref = `pay-x-${A}`;
+        expect(await data.usage.addUiaPack(A, { units: 50, source: "purchase", ref })).toEqual({ added: true });
+        expect(await data.usage.addUiaPack(B, { units: 50, source: "purchase", ref })).toEqual({ added: false }); // one payment, one credit
+        expect(await data.usage.uiaPacks(B)).toEqual([]);
+        expect((await data.usage.uia(B)).packBalance).toBe(0);
+        expect(await data.usage.remaining(B)).toBe(0);
+        await data.usage.record(B, { inputTokens: 1, outputTokens: 1, requests: 7 });
+        expect((await data.usage.uia(A)).packBalance).toBe(50); // B's usage never spends A's pack
+        expect((await data.usage.uia(A)).remaining).toBe(50);
+      });
+
+      it("menus: one validated options menu per tenant; invalid menus are refused; B never sees or removes A's", async () => {
+        const A = await newTenant("mna"), B = await newTenant("mnb");
+        expect(await data.menus.get(A)).toBeNull();
+        const menu = { greeting: "Hola, elige:", handoffLabel: "Hablar con una persona", options: [{ id: "h", label: "Horario", answer: "9 a 18 h", options: [] }] };
+        const saved = await data.menus.save(A, menu, null);
+        expect(saved.menu).toEqual(menu);
+        expect(await data.menus.get(A)).toEqual({ menu, updatedAt: expect.any(String) });
+        const edited = { ...menu, options: [...menu.options, { id: "p", label: "Pagos", answer: "Tarjeta y efectivo", options: [] }] };
+        await data.menus.save(A, edited, null);
+        expect((await data.menus.get(A))?.menu.options.map((o) => o.id)).toEqual(["h", "p"]);
+        for (const bad of [null, {}, { ...menu, options: [] }, { ...menu, greeting: "" }, "x"]) {
+          await expect(data.menus.save(A, bad, null)).rejects.toBeInstanceOf(DataValidationError);
+        }
+        expect((await data.menus.get(A))?.menu.options).toHaveLength(2); // a refused save changes nothing
+        // Cross-tenant: B has no menu, and removing B's leaves A's.
+        expect(await data.menus.get(B)).toBeNull();
+        await data.menus.remove(B);
+        expect(await data.menus.get(A)).not.toBeNull();
+        await data.menus.save(B, menu, null);
+        expect((await data.menus.get(A))?.menu.options).toHaveLength(2);
+        await data.menus.remove(A);
+        expect(await data.menus.get(A)).toBeNull();
+        expect(await data.menus.get(B)).not.toBeNull();
       });
 
       it("platformAdmins.isPlatformAdmin is true only for configured admins", async () => {

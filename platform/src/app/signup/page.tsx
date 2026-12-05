@@ -13,6 +13,7 @@ import { AUTH_NEXT_COOKIE, baseCookieOptions } from "@/lib/auth/cookies";
 import { safeNext, withNext } from "@/lib/auth/redirect";
 import { Button, Field, inputCls } from "@/components/ui";
 import { AuthCard, Notice, linkCls } from "../login/AuthCard";
+import { GoogleButton } from "../login/GoogleButton";
 import { NOINDEX } from "@/lib/platform/seo";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -66,6 +67,7 @@ export default async function SignupPage({ searchParams }: { searchParams: Promi
   const errKey = error ? ERRORS[error] ?? "signup.errFailed" : undefined;
   return (
     <AuthCard title={t("signup.title")} subtitle={t("signup.subtitle")}>
+      <GoogleButton next={nextPath} label={t("login.google")} or={t("login.or")} />
       <form action={action} className="space-y-4">
         <input type="hidden" name="next" value={nextPath} />
         <Field label={t("signup.name")}><input name="name" type="text" autoComplete="name" maxLength={120} className={inputCls} /></Field>

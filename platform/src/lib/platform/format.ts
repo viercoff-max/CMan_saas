@@ -65,6 +65,7 @@ export function describeEvent(action: string, detail: string, t: T): string {
       d = `${compactNumber(from || 0)} → ${compactNumber(to || 0)}${b ? ` · ${t(`rc.${b}`)}` : ""}`;
       break;
     }
+    case "platform.tenant.uia_grant": d = `${compactNumber(Number(a) || 0)} UIA${b ? ` · ${t(`rc.${b}`)}` : ""}`; break;
     case "platform.legal_hold.lifted": d = t(`lr.${b}`); break;
     case "platform.price.updated": d = describePriceChange(detail, t); break;
     case "platform.billing.offer_created": {

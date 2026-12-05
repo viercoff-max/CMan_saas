@@ -22,6 +22,7 @@ delete process.env.OPENAI_API_KEY;
 // A developer shell with a real Anthropic key must never make e2e call the API (or pick a non-default provider / cap).
 delete process.env.ANTHROPIC_API_KEY;
 delete process.env.ANTHROPIC_MODEL;
+delete process.env.ALLOW_MODEL_OVERRIDE;
 delete process.env.AI_PROVIDER;
 delete process.env.PLATFORM_DAILY_TOKEN_CAP;
 

@@ -12,16 +12,24 @@ import type { LLM, LLMRequest } from "@/lib/engine/llm";
 import type { ContextSectionKey } from "@/lib/types";
 import { DATA_DIR, OUTBOX } from "./setup";
 import { getData } from "@/lib/data";
+import { planPatch } from "@/lib/data/rules";
+import type { TenantPlan } from "@/lib/data/types";
 
 // ---------------- session (real auth.ts, cookie supplied through a mocked next/headers) ----------------
 const G = globalThis as { __e2eCookie?: string };
 export interface TestTenant { tenantId: string; userId: string; cookie: string }
 
-export async function newTenant(name = "Chefman"): Promise<TestTenant> {
+/**
+ * A business with an admin user. Defaults to Pro (12,000 UIA a month) so the assistant answers with AI; pass
+ * `{ plan: "free" }` for a business without AI (plan Gratis has 0 UIA).
+ */
+export async function newTenant(name = "Chefman", opts: { plan?: TenantPlan } = {}): Promise<TestTenant> {
   const tenantId = `t${randomUUID().replace(/-/g, "")}`;
   const userId = randomUUID();
   const db = getDb();
-  db.prepare("INSERT INTO tenants (id, name) VALUES (?, ?)").run(tenantId, name);
+  const p = planPatch(opts.plan ?? "pro", "sqlite");
+  db.prepare("INSERT INTO tenants (id, name, plan, ai_monthly_uia, ai_monthly_token_cap) VALUES (?, ?, ?, ?, ?)")
+    .run(tenantId, name, p.plan, p.aiMonthlyUia, p.aiMonthlyTokenCap);
   db.prepare("INSERT INTO users (id, tenant_id, email, name, password_hash) VALUES (?,?,?,?,?)")
     .run(userId, tenantId, `admin-${tenantId}@example.test`, "Admin", hashPassword("not-a-real-password"));
   await getData().settings.get(tenantId);

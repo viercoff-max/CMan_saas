@@ -17,7 +17,7 @@ const Input = z.object({
   email: z.string().trim().max(254),
   phone: z.string().trim().max(40).default(""),
   companySize: z.enum(["", "small", "mid", "large"]).catch(""),
-  plan: z.enum(["", "free", "pro", "business"]).catch(""),
+  plan: z.enum(["", "free", "basic", "pro", "business"]).catch(""),
   message: z.string().trim().max(2000).default(""),
   locale: z.enum(["es", "en"]).catch("es"),
 });

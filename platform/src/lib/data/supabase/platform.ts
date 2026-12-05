@@ -15,7 +15,7 @@ export function mapPlatformStats(raw: unknown): PlatformStats {
   const t = obj(r.tenants), w = obj(r.waiting), ai = obj(r.ai), lh = obj(r.legal_holds);
   return {
     ...emptyPlatformStats(),
-    tenants: { total: num(t.total), active: num(t.active), suspended: num(t.suspended), deleted: num(t.deleted), free: num(t.free), pro: num(t.pro), business: num(t.business) },
+    tenants: { total: num(t.total), active: num(t.active), suspended: num(t.suspended), deleted: num(t.deleted), free: num(t.free), basic: num(t.basic), pro: num(t.pro), business: num(t.business) },
     byDay: list(r.by_day).map((d) => ({ day: String(d.day ?? ""), count: num(d.count) })),
     waiting: num(w.total), urgent: num(w.urgent), urgentTenants: num(w.urgent_tenants),
     oldestUrgentAt: w.oldest_urgent_at ? isoOr(w.oldest_urgent_at) : null,
@@ -47,6 +47,7 @@ export function platformRepo(db: Db): PlatformRepo {
       if (p.status) row.status = p.status;
       if (p.plan) row.plan = p.plan;
       if (p.aiMonthlyTokenCap !== undefined) row.ai_monthly_token_cap = p.aiMonthlyTokenCap;
+      if (p.aiMonthlyUia !== undefined) row.ai_monthly_uia = p.aiMonthlyUia;
       // Never touches a deleted tenant.
       const rs = await rows(db.from("tenants").update(row).eq("id", tenantId).neq("status", "deleted").select(TENANT_COLUMNS), "platform.updateTenant");
       return rs.length ? mapTenant(rs[0]) : null;

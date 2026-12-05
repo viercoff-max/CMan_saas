@@ -112,12 +112,13 @@ describe("Anthropic request params (SDK messages.create)", () => {
     expect(whole.system).toEqual([{ type: "text", text: REQ.system, cache_control: { type: "ephemeral" } }]);
   });
 
-  it("default model is claude-haiku-5-5, overridable by ANTHROPIC_MODEL", () => {
+  it("conversations always use claude-haiku-5-5: ANTHROPIC_MODEL is ignored unless ALLOW_MODEL_OVERRIDE=1 (local tests)", () => {
     expect(DEFAULT_ANTHROPIC_MODEL).toBe("claude-haiku-5-5");
     expect(selectProvider({ ANTHROPIC_API_KEY: "a" }).model).toBe("claude-haiku-5-5");
-    expect(selectProvider({ ANTHROPIC_API_KEY: "a", ANTHROPIC_MODEL: "claude-haiku-4-5" }).model).toBe("claude-haiku-4-5");
+    expect(selectProvider({ ANTHROPIC_API_KEY: "a", ANTHROPIC_MODEL: "claude-sonnet-5-5" }).model).toBe("claude-haiku-5-5");
+    expect(selectProvider({ ANTHROPIC_API_KEY: "a", ANTHROPIC_MODEL: "claude-haiku-4-5", ALLOW_MODEL_OVERRIDE: "1" }).model).toBe("claude-haiku-4-5");
     process.env.ANTHROPIC_API_KEY = KEY; process.env.ANTHROPIC_MODEL = "claude-sonnet-5-5";
-    expect(defaultLLM().model).toBe("claude-sonnet-5-5");
+    expect(defaultLLM().model).toBe("claude-haiku-5-5");
   });
 
   it("the real SDK client: API key, 10 s timeout and 1 retry come from client options; one client per key", () => {

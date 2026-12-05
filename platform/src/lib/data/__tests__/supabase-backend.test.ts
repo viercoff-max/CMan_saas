@@ -108,7 +108,7 @@ describe("supabase backend specifics", () => {
     expect(await store.tenants.ensure(slug.toLowerCase(), "otro")).toBe(id);
     expect(await store.tenants.ensure(id, "x")).toBe(id);
     expect(await store.tenants.get(id)).toEqual({
-      id, name: "Mi Tienda", slug: slug.toLowerCase(), plan: "free", status: "active", aiMonthlyTokenCap: 300000, createdAt: expect.any(String),
+      id, name: "Mi Tienda", slug: slug.toLowerCase(), plan: "free", status: "active", aiMonthlyTokenCap: 300000, aiMonthlyUia: 0, createdAt: expect.any(String),
     });
     await expect(store.tenants.ensure("Bad Slug!", "x")).rejects.toBeInstanceOf(DataValidationError);
     await expect(store.tenants.ensure(randomUUID(), "x")).rejects.toBeInstanceOf(DataValidationError);
@@ -228,6 +228,9 @@ describe("tenant scoping of every query the Supabase backend issued", () => {
     { name: "billing.findTenantByCustomer (webhook routing)", match: (q) => q.table === "tenant_billing" && q.kind === "select" && has(q, "stripe_customer_id") && !has(q, "tenant_id") },
     { name: "billing.listSubscribed (platform console)", match: (q) => q.table === "tenant_billing" && q.kind === "select" && has(q, "status", "in") && !has(q, "tenant_id") },
     { name: "billing events (platform-level idempotency table, ids only)", match: (q) => q.table === "stripe_events" },
+    // Mercado Pago billing: the webhook finds the business by OUR stored preapproval id / pack order id.
+    { name: "mercadopago.findSubscriptionTenant (webhook routing)", match: (q) => q.table === "mp_subscriptions" && q.kind === "select" && has(q, "preapproval_id") && !has(q, "tenant_id") },
+    { name: "mercadopago.findPackOrder (webhook routing)", match: (q) => q.table === "mp_pack_orders" && q.kind === "select" && has(q, "id") && !has(q, "tenant_id") },
     { name: "salesLeads (platform-level table, no tenant)", match: (q) => q.table === "sales_leads" },
     { name: "audit.log (global row)", match: (q) => q.table === "audit_log" && q.kind === "insert" && !!q.rows?.length && q.rows.every((r) => r.tenant_id === null) },
   ];
@@ -251,7 +254,7 @@ describe("tenant scoping of every query the Supabase backend issued", () => {
     // ...and the suite really exercised every tenant-owned table and every cross-tenant path.
     for (const t of TENANT_TABLES) expect(fake.log.some((q) => q.table === t), t).toBe(true);
     for (const c of CROSS_TENANT) expect(fake.log.some(c.match), c.name).toBe(true);
-    for (const fn of ["rate_limit_hit", "usage_add", "conversation_touch", "retention_purge_tenant", "retention_delete_conversations", "platform_tenant_overview", "platform_stats", "platform_lift_legal_hold", "usage_add_model", "platform_ai_usage"])
+    for (const fn of ["rate_limit_hit", "usage_add", "conversation_touch", "retention_purge_tenant", "retention_delete_conversations", "platform_tenant_overview", "platform_stats", "platform_lift_legal_hold", "usage_add_model", "platform_ai_usage", "uia_mark_pack_used", "uia_status"])
       expect(fake.log.some((q) => q.kind === "rpc" && q.table === fn), fn).toBe(true);
   });
 });

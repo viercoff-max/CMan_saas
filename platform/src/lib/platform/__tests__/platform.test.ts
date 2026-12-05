@@ -47,8 +47,8 @@ vi.mock("@/lib/security/rate-limit", () => ({
 }));
 
 const TENANTS: TenantOverview[] = [
-  { id: "t-a", name: "Panadería Uno", slug: "panaderia-uno", plan: "pro", status: "active", aiMonthlyTokenCap: 100_000, createdAt: "2026-10-01T00:00:00Z", members: 3, conversationsThisMonth: 12, connectedChannels: 1, aiTokensThisMonth: 42_000 },
-  { id: "t-b", name: "Taller Dos", slug: "taller-dos", plan: "free", status: "suspended", aiMonthlyTokenCap: 10_000, createdAt: "2026-11-02T00:00:00Z", members: 1, conversationsThisMonth: 0, connectedChannels: 0, aiTokensThisMonth: 10_500 },
+  { id: "t-a", name: "Panadería Uno", slug: "panaderia-uno", plan: "pro", status: "active", aiMonthlyTokenCap: 100_000, aiMonthlyUia: 12_000, createdAt: "2026-10-01T00:00:00Z", members: 3, conversationsThisMonth: 12, connectedChannels: 1, aiTokensThisMonth: 42_000 },
+  { id: "t-b", name: "Taller Dos", slug: "taller-dos", plan: "free", status: "suspended", aiMonthlyTokenCap: 10_000, aiMonthlyUia: 0, createdAt: "2026-11-02T00:00:00Z", members: 1, conversationsThisMonth: 0, connectedChannels: 0, aiTokensThisMonth: 10_500 },
 ];
 
 vi.mock("@/lib/data", () => ({
@@ -233,14 +233,20 @@ describe("public site", () => {
     expect((await landingMeta()).robots).toMatchObject({ index: false, follow: false });
   });
 
-  it("pricing without Stripe has no prices and no checkout: Pro and Negocio lead to a sales agent, Gratis only to sign-up", async () => {
+  it("pricing: Gratis (no AI), Básico, Pro and Negocio with MXN + IVA prices, UIA per month and a sign-up per plan", async () => {
     const page = html(await PricingPage());
-    expect(page.match(/Contactar con un agente de ventas/g)).toHaveLength(2);
-    for (const id of ["pro", "business"]) expect(page).toContain(`href="/contacto?plan=${id}"`);
-    expect(page).not.toContain('href="/contacto?plan=free"');
-    expect(page).not.toContain("suscribirme");
-    for (const plan of ["Gratis", "Pro", "Negocio"]) expect(page).toContain(plan);
-    expect(page).not.toMatch(/\$\s?\d/);
+    const t = page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    for (const id of ["free", "basic", "pro", "business"]) {
+      expect(page).toContain(`data-testid="plan-${id}"`);
+      expect(page).toContain(`href="/signup?plan=${id}"`);
+    }
+    for (const s of ["$0", "$990", "$2,490", "$5,990", "Sin IA", "4,000", "12,000", "40,000", "UIA al mes", "+ IVA", "Recomendado", "¿Qué es una UIA?", "4,000 UIA · $490 + IVA"]) expect(t, s).toContain(s);
+    expect(page).not.toContain("/contacto?plan=");
+    expect(page.match(/Recomendado/g)).toHaveLength(1);
+    h.locale = "en";
+    const en = html(await PricingPage()).replace(/<[^>]+>/g, " ");
+    for (const s of ["Plans and pricing", "No AI", "AI units per month", "+ VAT"]) expect(en, s).toContain(s);
+    h.locale = "es";
   });
 
   it("legal pages render the draft banner (es + en) and are noindex", async () => {

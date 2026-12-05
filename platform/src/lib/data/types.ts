@@ -6,6 +6,7 @@
 //     that reads addons/channels can never leak a token.
 //   * Every method is async so a network backend can implement it without touching callers.
 // NOTE: relative, type-only imports here (the CLI scripts load src/lib with Node's type stripping).
+import type { Menu } from "../menu/schema";
 import type {
   AddonKey, Addon, AgentSettings, Channel, ChannelAccount, Chunk, ContextSection, ContextSectionKey, Conversation,
   ConversationEvent, ConversationEventKind, ConversationNote, ConversationStatus, Customer, Message, Sender, Source,
@@ -21,13 +22,15 @@ export type DataBackend = "sqlite" | "supabase";
 export const AUDIT_GLOBAL_TENANT = "system";
 
 // ---------------- tenants / members / users ----------------
-export type TenantPlan = "free" | "pro" | "business";
+export type TenantPlan = "free" | "basic" | "pro" | "business";
 export type TenantStatus = "active" | "suspended" | "deleted";
 /** Public tenant record (Supabase: public.tenants; SQLite: tenants, where slug falls back to the id). */
 export interface TenantInfo {
   id: string; name: string; slug: string; plan: TenantPlan; status: TenantStatus;
-  /** Monthly AI token budget (input + output tokens). */
+  /** Monthly AI token budget (input + output tokens): a hidden abuse guard; customers see UIA. */
   aiMonthlyTokenCap: number;
+  /** AI units (UIA) included per month: 1 UIA = 1 answer from the assistant (rules.ts PLAN_UIA). */
+  aiMonthlyUia: number;
   createdAt: string;
 }
 /** One row of the platform-admin tenant list: the tenant plus this month's counts. */
@@ -122,7 +125,7 @@ export interface PlatformAdminRow { userId: string; name: string; email: string;
 // ---------------- platform console (owner of the platform only) ----------------
 /** Counts only: never message text, customer names or contact data. */
 export interface PlatformStats {
-  tenants: { total: number; active: number; suspended: number; deleted: number; free: number; pro: number; business: number };
+  tenants: { total: number; active: number; suspended: number; deleted: number; free: number; basic: number; pro: number; business: number };
   /** Non-simulator conversations CREATED per UTC day, oldest first, zero-filled, `days` entries ending today. */
   byDay: { day: string; count: number }[];
   /** Conversations waiting for a person (status needs_human); urgent = safety / legal escalations among them. */
@@ -138,7 +141,7 @@ export interface PlatformStats {
   activity: { tenantId: string; lastMessageAt: string }[];
 }
 export interface PlatformStatsQuery { now?: Date; days?: number; /** One tenant only (tenant detail page). */ tenantId?: string }
-export interface PlatformTenantPatch { status?: "active" | "suspended"; plan?: TenantPlan; aiMonthlyTokenCap?: number }
+export interface PlatformTenantPatch { status?: "active" | "suspended"; plan?: TenantPlan; aiMonthlyTokenCap?: number; aiMonthlyUia?: number }
 export interface LegalHoldRow { tenantId: string; conversationId: string; channel: string; reason: string | null; createdAt: string }
 export interface PlatformAuditRow { tenantId: string | null; actor: string; action: string; detail: string; createdAt: string }
 export interface PlatformAuditQuery {
@@ -455,7 +458,19 @@ export interface UsageRepo {
    * never negative. 0 when the tenant does not exist or is not active (fail closed; L1).
    */
   remaining(tenantId: string, now?: Date): Promise<number>;
+  /**
+   * AI units (UIA) of the month of `now`: allowance = tenants.aiMonthlyUia, used = ai_usage.requests, packs = units bought or
+   * granted (tenant_uia_packs) minus the answers already paid with them (sum of ai_usage.pack_used). `remaining` is
+   * max(0, allowance - used) + max(0, packBalance). remaining() above returns 0 when this is 0 (the cap customers see).
+   */
+  uia(tenantId: string, now?: Date): Promise<UiaStatus>;
+  /** Adds a pack. `ref` (payment id) is unique across tenants: a second add with the same ref returns {added: false}. */
+  addUiaPack(tenantId: string, p: { units: number; source: "purchase" | "grant"; ref?: string | null; createdBy?: string | null }, at?: Date): Promise<{ added: boolean }>;
+  /** This tenant's packs, newest first (max 50). */
+  uiaPacks(tenantId: string): Promise<UiaPack[]>;
 }
+export interface UiaStatus { allowance: number; used: number; packBalance: number; remaining: number }
+export interface UiaPack { id: string; units: number; source: "purchase" | "grant"; createdAt: string }
 
 // ---------------- abuse limits ----------------
 /** Engine lookup / inbound limiter storage. Times are epoch ms. Hashes only (never raw order numbers or emails). */
@@ -505,7 +520,7 @@ export interface RetentionRepo {
 
 // ---------------- sales contact requests (platform-level) ----------------
 export type LeadCompanySize = "" | "small" | "mid" | "large";
-export type LeadPlan = "" | "free" | "pro" | "business";
+export type LeadPlan = "" | "free" | "basic" | "pro" | "business";
 export type LeadStatus = "new" | "contacted" | "closed";
 export interface SalesLeadInput {
   name: string; company: string; email: string; phone: string; companySize: LeadCompanySize; plan: LeadPlan; message: string; locale: "es" | "en";
@@ -526,6 +541,65 @@ export interface SalesLeadsRepo {
   countNew(): Promise<number>;
   /** Deletes requests created before `cutoffIso`; returns how many. */
   purgeBefore(cutoffIso: string): Promise<number>;
+}
+
+// ---------------- billing (Mercado Pago: monthly subscriptions + one-time UIA packs) ----------------
+export const MP_SUBSCRIPTION_STATUSES = ["pending", "authorized", "paused", "cancelled"] as const;
+export type MpSubscriptionStatus = (typeof MP_SUBSCRIPTION_STATUSES)[number];
+/** Paid plans sold with Mercado Pago (self-serve). */
+export type MpPlan = "basic" | "pro" | "business";
+/**
+ * One Mercado Pago subscription ("preapproval") started from this app. The preapproval id is OUR mapping: a webhook
+ * is applied only to the business that owns the id here. Amounts in centavos, IVA included. No card or payer data.
+ */
+export interface MpSubscription {
+  preapprovalId: string;
+  tenantId: string;
+  plan: MpPlan;
+  status: MpSubscriptionStatus;
+  amountCents: number;
+  currency: string;
+  nextPaymentDate: string | null;
+  /** Set when the owner cancels: the plan is kept until this date (the period already paid). */
+  endsAt: string | null;
+  livemode: boolean;
+  createdAt: string;
+  syncedAt: string | null;
+}
+export interface MpSubscriptionInput { preapprovalId: string; plan: MpPlan; amountCents: number; currency: string; livemode: boolean; createdBy: string }
+export interface MpSubscriptionPatch { status: MpSubscriptionStatus; nextPaymentDate: string | null }
+/** One-time purchase of a UIA pack (Checkout Pro). Its id is the payment's external_reference ("pack:<id>"). */
+export interface MpPackOrder {
+  id: string;
+  tenantId: string;
+  units: number;
+  amountCents: number;
+  currency: string;
+  status: "pending" | "paid";
+  paymentId: string | null;
+  livemode: boolean;
+  createdAt: string;
+  paidAt: string | null;
+}
+export interface MpPackOrderInput { units: number; amountCents: number; currency: string; livemode: boolean; createdBy: string }
+export interface MercadoPagoRepo {
+  /** This business's subscriptions, newest first (max 20). */
+  subscriptions(tenantId: string): Promise<MpSubscription[]>;
+  /** DataConflictError when the preapproval id already exists (any tenant). */
+  createSubscription(tenantId: string, s: MpSubscriptionInput): Promise<MpSubscription>;
+  /** CROSS-TENANT by design (webhook routing): the business that owns this preapproval id, else null. */
+  findSubscriptionTenant(preapprovalId: string): Promise<string | null>;
+  /** Compare-and-set: applied only when no state from a later read (syncedAt) is stored. false = stale / not found. */
+  applySubscriptionSync(tenantId: string, preapprovalId: string, patch: MpSubscriptionPatch, syncedAt: string): Promise<boolean>;
+  /** The owner cancelled: keep the plan until `endsAt` (ISO) or null. */
+  setEndsAt(tenantId: string, preapprovalId: string, endsAt: string | null): Promise<void>;
+  createPackOrder(tenantId: string, o: MpPackOrderInput): Promise<MpPackOrder>;
+  /** CROSS-TENANT by design (webhook routing): the order with this id, else null. */
+  findPackOrder(orderId: string): Promise<MpPackOrder | null>;
+  /** pending -> paid with the first approved payment id; false when it was already paid. */
+  markPackPaid(tenantId: string, orderId: string, paymentId: string, at?: Date): Promise<boolean>;
+  /** This business's pack orders, newest first (max 20). */
+  packOrders(tenantId: string): Promise<MpPackOrder[]>;
 }
 
 // ---------------- billing (Stripe subscriptions) ----------------
@@ -628,6 +702,14 @@ export interface BillingRepo {
   purgeEventsBefore(cutoffIso: string): Promise<number>;
 }
 
+/** Options menu of the Gratis plan (lib/menu/schema.ts). Validated on save; an invalid stored value reads as null. */
+export interface MenusRepo {
+  get(tenantId: string): Promise<{ menu: Menu; updatedAt: string } | null>;
+  /** Throws DataValidationError when `menu` is not a valid menu (parseMenu). */
+  save(tenantId: string, menu: unknown, by: string | null): Promise<{ menu: Menu; updatedAt: string }>;
+  remove(tenantId: string): Promise<void>;
+}
+
 export interface DataStore {
   readonly backend: DataBackend;
   salesLeads: SalesLeadsRepo;
@@ -638,6 +720,7 @@ export interface DataStore {
   users: UsersRepo;
   settings: SettingsRepo;
   brand: BrandRepo;
+  menus: MenusRepo;
   sections: SectionsRepo;
   sources: SourcesRepo;
   chunks: ChunksRepo;
@@ -657,4 +740,5 @@ export interface DataStore {
   rateLimits: RateLimitsRepo;
   retention: RetentionRepo;
   billing: BillingRepo;
+  mercadopago: MercadoPagoRepo;
 }

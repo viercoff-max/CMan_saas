@@ -27,9 +27,10 @@ describe("costOf", () => {
 });
 
 describe("price book", () => {
-  it("default model = ANTHROPIC_MODEL (normalised) or the engine default; its table price wins over AI_PRICE_*", () => {
+  it("default model = Haiku (owner decision); ANTHROPIC_MODEL counts only with ALLOW_MODEL_OVERRIDE=1; its table price wins over AI_PRICE_*", () => {
     expect(book().defaultModel).toBe("claude-haiku-5-5");
-    expect(book({ ANTHROPIC_MODEL: "Claude-Sonnet-5-5-20261101" }).defaultModel).toBe("claude-sonnet-5-5");
+    expect(book({ ANTHROPIC_MODEL: "Claude-Sonnet-5-5-20261101" }).defaultModel).toBe("claude-haiku-5-5");
+    expect(book({ ANTHROPIC_MODEL: "Claude-Sonnet-5-5-20261101", ALLOW_MODEL_OVERRIDE: "1" }).defaultModel).toBe("claude-sonnet-5-5");
     const b = book({ AI_PRICE_INPUT_PER_MTOK: "99", AI_PRICE_OUTPUT_PER_MTOK: "99" });
     expect(b.defaultPrice).toMatchObject(HAIKU);
     expect(b.defaultFromFallback).toBe(false);

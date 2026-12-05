@@ -1,20 +1,23 @@
-// Plan y uso (every member can view): plan, this month's AI usage against the cap, conversations, team size and
+// Plan y uso (every member can view): plan, this month's AI units (UIA) and pack balance, conversations, team size and
 // the plans table. The plans (names, descriptions, what they include, "Contactar con un agente de ventas") come from
 // the SAME source as the public /precios page (lib/platform/content.ts `pricing`), so both always say the same thing.
-// Billing OFF (no STRIPE_SECRET_KEY): the screen as before, with no payment buttons. Billing ON: Pro shows its Stripe
+// BILLING_PROVIDER=mercadopago: every paid plan has "Contratar" (owner only, Mercado Pago subscription), the live
+// subscription can be cancelled, and paid plans can buy a UIA pack (MpBilling.tsx).
+// BILLING_PROVIDER=stripe (off since 2026-12-04, code kept): Pro shows its Stripe
 // price and "Suscribirme a Pro" (owner only), Negocio shows the business's own open proposal, a subscribed business sees
 // its status and the Stripe portal, and owner/admin can leave their fiscal data for the CFDI.
-// The plan itself is only ever changed by the Stripe webhook, never by the ?checkout= parameter of this page.
+// The plan itself is only ever changed by the provider's webhook, never by the ?checkout= / ?mp= parameters of this page.
 import { Badge, Button, Card, LinkButton, Meter, PageHeader } from "@/components/ui";
 import { requireMemberPage } from "@/components/guards";
 import { getLocale, makeT } from "@/lib/i18n";
 import { getData } from "@/lib/data";
 import { hasLiveSubscription } from "@/lib/data/rules";
-import type { SubscriptionStatus, TenantPlan } from "@/lib/data/types";
+import type { SubscriptionStatus, TaxInfo, TenantPlan } from "@/lib/data/types";
 import { fmtDay, formatMoney, priceLine } from "@/lib/billing/format";
 import { hasRole } from "@/lib/auth/roles";
-import { loadBillingView, loadUsageSummary } from "./data";
-import { portalAction, subscribeAction } from "./actions";
+import { loadBillingView, loadMpView, loadUsageSummary } from "./data";
+import { MpNotices, MpPackCard, MpPlanAction, MpSubscriptionCard } from "./MpBilling";
+import { adminPlanAction, portalAction, subscribeAction } from "./actions";
 import { billingDict } from "./dict";
 import { TaxInfoForm } from "./TaxInfoForm";
 import { fmtDate, fmtMonth, fmtNum } from "./usage";
@@ -37,7 +40,14 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
   const pc = pricing[locale];
   const now = new Date();
   const sp: SP = (await searchParams) ?? {};
-  const [u, members, view] = await Promise.all([loadUsageSummary(s.tenantId, now), getData().members.list(s.tenantId), loadBillingView(s.tenantId, s.role, s.userId)]);
+  const [view, mp] = await Promise.all([loadBillingView(s.tenantId, s.role, s.userId), loadMpView(s.tenantId, s.role, s.userId, now)]);
+  // After the Mercado Pago checks (an overdue subscription may have moved the plan), so the usage shows the current plan.
+  const [u, members, platformAdmin] = await Promise.all([
+    loadUsageSummary(s.tenantId, now), getData().members.list(s.tenantId),
+    getData().platformAdmins.isPlatformAdmin(s.userId).then((v) => v === true, () => false),
+  ]);
+  const planSet = one(sp.plan_set);
+  const planName = (id: string) => pc.plans.find((p) => p.id === id)?.name ?? id;
   const renews = fmtDate(u.renewsAt, locale);
   const num = (v: number) => fmtNum(v, locale);
   const aiText = u.ai.noCap ? t("ai.none") : t("ai.value", { p: u.ai.percent });
@@ -55,7 +65,8 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
   return (
     <>
       <PageHeader title={t("title")} subtitle={t("subtitle")} />
-      {!view.enabled && <p className={note} role="note">💳 {t("notice")}</p>}
+      {!view.enabled && !mp.enabled && <p className={note} role="note">💳 {t("notice")}</p>}
+      {mp.enabled && <MpNotices mp={mp} back={one(sp.mp)} error={one(sp.mp_error)} t={t} />}
       {view.enabled && view.testMode && <p className={note} role="note" data-testid="test-mode">{t("testmode")}</p>}
       {view.enabled && checkout === "success" && <p className={note} role="status" data-testid="checkout-success">{t("checkout.success")}</p>}
       {view.enabled && checkout === "canceled" && <p className={note} role="status" data-testid="checkout-canceled">{t("checkout.canceled")}</p>}
@@ -84,8 +95,9 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
             </div>
             <Meter percent={u.ai.percent} label={t("ai.meter")} valueText={aiText} tone={u.ai.overCap || u.ai.noCap ? "bad" : "brand"} />
             {!u.ai.noCap && (
-              <p className="mt-2 text-xs text-muted">{t("ai.detail", { used: num(u.ai.used), cap: num(u.ai.cap), remaining: num(u.ai.remaining) })}</p>
+              <p className="mt-2 text-xs text-muted" data-testid="uia-detail">{t("ai.detail", { used: num(Math.min(u.ai.used, u.ai.cap)), cap: num(u.ai.cap), remaining: num(u.ai.remaining) })}</p>
             )}
+            {u.ai.packBalance > 0 && <p className="mt-1 text-xs text-ink" data-testid="uia-packs">{t("ai.pack", { n: num(u.ai.packBalance) })}</p>}
             <p className={`mt-1 text-xs ${u.ai.overCap || u.ai.noCap ? "text-danger" : "text-muted"}`} role={u.ai.overCap ? "status" : undefined}>
               {u.ai.noCap ? t("ai.none") : u.ai.overCap ? t("ai.over", { date: renews }) : t("ai.hint")}
             </p>
@@ -128,8 +140,32 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
         </Card>
       )}
 
+      {platformAdmin && (
+        <section className="mb-6 rounded-2xl border border-dashed border-brand/50 bg-surface p-5" aria-labelledby="admin-plan" data-testid="admin-plan">
+          <h2 id="admin-plan" className="text-base font-semibold text-ink">{t("admin.title")}</h2>
+          <p className="mt-1 text-sm text-muted">{t("admin.body")}</p>
+          {planSet === "1" && <p className="mt-3 text-sm text-ink" role="status" data-testid="admin-plan-done">{t("admin.done", { plan: planName(u.plan) })}</p>}
+          {planSet === "0" && <p className="mt-3 text-sm text-danger" role="alert">{t("admin.failed")}</p>}
+          <div className="mt-4 flex flex-wrap gap-2">
+            {pc.plans.map((p) => p.id === u.plan ? (
+              <span key={p.id} className="inline-flex min-h-11 items-center rounded-full border-2 border-brand px-4 text-sm font-semibold text-ink" aria-current="true">
+                {p.name} · {t("plan.yours")}
+              </span>
+            ) : (
+              <form key={p.id} action={adminPlanAction}>
+                <input type="hidden" name="plan" value={p.id} />
+                <Button type="submit" variant="secondary">{p.name}</Button>
+              </form>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {mp.enabled && <MpSubscriptionCard mp={mp} owner={owner} planName={planName} locale={locale} t={t} />}
+      {mp.enabled && <MpPackCard mp={mp} owner={owner} plan={u.plan} locale={locale} t={t} />}
+
       <h2 className="mb-3 text-base font-semibold text-ink">{t("plans")}</h2>
-      <ul className="grid gap-4 md:grid-cols-3">
+      <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {pc.plans.map((p) => {
           const mine = (p.id as TenantPlan) === u.plan;
           const showProPrice = view.enabled && p.id === "pro" && !!view.proPrice;
@@ -141,6 +177,10 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
                 {mine && <Badge tone="info">{t("plan.yours")}</Badge>}
               </div>
               <p className="mt-1 text-sm text-muted">{p.for}</p>
+              <p className="mt-3 text-sm text-ink" data-testid={`plan-price-${p.id}`}>
+                <strong className="text-lg">{p.price === 0 ? pc.freePrice : `$${num(p.price)}`}</strong> {pc.perMonth}{p.price > 0 && <> {pc.plusTax}</>}
+              </p>
+              <p className="mt-1 font-mono text-sm text-ink">{p.uia === null ? pc.noAi : `${num(p.uia)} ${pc.uiaUnit}`}</p>
               {showProPrice && view.proPrice && <p className="mt-2 text-base font-semibold text-ink" data-testid="pro-price">{priceLine(view.proPrice, locale)}</p>}
               <ul className="mt-4 flex-1 space-y-2 text-sm text-ink">
                 {p.items.map((i) => <li key={i} className="flex gap-2"><span aria-hidden className="text-brand">✓</span>{i}</li>)}
@@ -163,6 +203,7 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
               <div className="mt-5">
                 {mine
                   ? <p className="rounded-full border border-line px-4 py-2 text-center text-sm text-muted">{t("plan.current")}</p>
+                  : mp.enabled ? <MpPlanAction id={p.id} mp={mp} owner={owner} currentPlan={u.plan} planName={planName} locale={locale} t={t} />
                   : <PlanAction id={p.id} salesCta={pc.salesCta} enabled={view.enabled} live={live} showProPrice={showProPrice} showOffer={showOffer} owner={owner} canPay={canPay} confirming={confirming} t={t} />}
               </div>
             </li>
@@ -171,12 +212,12 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
       </ul>
       <p className="mt-4 text-sm text-muted">{t("plan.change")} <a className="font-medium text-brand underline underline-offset-2" href="/contacto">{pc.salesCta}</a></p>
 
-      {view.enabled && hasRole(s.role, "admin") && (
+      {(view.enabled || mp.enabled) && hasRole(s.role, "admin") && (
         <section className="mt-8 rounded-2xl border border-line bg-surface p-5" aria-labelledby="tax-info" data-testid="tax-info">
           <h2 id="tax-info" className="text-base font-semibold text-ink">{t("tax.title")}</h2>
-          <p className="mb-4 mt-1 text-sm text-muted">{t("tax.body")}</p>
+          <p className="mb-4 mt-1 text-sm text-muted">{t(mp.enabled ? "tax.body.mp" : "tax.body")}</p>
           <TaxInfoForm
-            initial={view.tax ? { rfc: view.tax.rfc, legalName: view.tax.legalName, taxRegime: view.tax.taxRegime, postalCode: view.tax.postalCode, cfdiUse: view.tax.cfdiUse, email: view.tax.email } : null}
+            initial={taxOf(view.tax ?? mp.tax)}
             defaultEmail={s.email} />
         </section>
       )}
@@ -191,6 +232,10 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
       </section>
     </>
   );
+}
+
+function taxOf(x: TaxInfo | null) {
+  return x ? { rfc: x.rfc, legalName: x.legalName, taxRegime: x.taxRegime, postalCode: x.postalCode, cfdiUse: x.cfdiUse, email: x.email } : null;
 }
 
 /** The button under a plan you are NOT on. Free never has one; Pro / Negocio go to sales unless Stripe offers a way to pay. */

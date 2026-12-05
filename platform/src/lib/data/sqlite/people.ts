@@ -12,7 +12,7 @@ export const sqliteIso = (v: unknown): string => {
   const s = String(v ?? "");
   return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s) ? `${s.replace(" ", "T")}.000Z` : s;
 };
-const PLANS: readonly string[] = ["free", "pro", "business"];
+const PLANS: readonly string[] = ["free", "basic", "pro", "business"];
 const STATUSES: readonly string[] = ["active", "suspended", "deleted"];
 
 function mapTenant(r: Row): TenantInfo {
@@ -21,10 +21,11 @@ function mapTenant(r: Row): TenantInfo {
     plan: (PLANS.includes(String(r.plan)) ? r.plan : TENANT_DEFAULTS.plan) as TenantPlan,
     status: (STATUSES.includes(String(r.status)) ? r.status : TENANT_DEFAULTS.status) as TenantStatus,
     aiMonthlyTokenCap: Number(r.ai_monthly_token_cap ?? TENANT_DEFAULTS.aiMonthlyTokenCap),
+    aiMonthlyUia: Number(r.ai_monthly_uia ?? 0),
     createdAt: sqliteIso(r.created_at),
   };
 }
-const TENANT_COLS = "t.id, t.name, t.slug, t.plan, t.status, t.ai_monthly_token_cap, t.created_at";
+const TENANT_COLS = "t.id, t.name, t.slug, t.plan, t.status, t.ai_monthly_token_cap, t.ai_monthly_uia, t.created_at";
 const likeArg = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 export const tenants: TenantsRepo = {

@@ -33,7 +33,7 @@ describe("channel availability (single source)", () => {
     for (const l of ["es", "en"] as const) {
       expect(Object.keys(billingDict[l]).filter((k) => /^plan\.(free|pro|business|price)/.test(k))).toEqual([]);
       expect(JSON.stringify(billingDict[l])).not.toMatch(/por definir|to be defined/i);
-      expect(pricing[l].plans.map((p) => p.id)).toEqual(["free", "pro", "business"]);
+      expect(pricing[l].plans.map((p) => p.id)).toEqual(["free", "basic", "pro", "business"]);
     }
     expect(pricing.es.salesCta).toBe("Contactar con un agente de ventas");
     expect(terms.es.sections.map((x) => x.p.join(" ")).join(" ")).not.toMatch(/precios están por definir/);

@@ -1,5 +1,5 @@
 "use client";
-// Business actions for the platform admin: suspend / reactivate, plan, AI cap, delete demo. Each opens a native
+// Business actions for the platform admin: suspend / reactivate, plan, AI cap, gift UIA, delete demo. Each opens a native
 // <dialog> (focus trap + Esc); destructive ones ask for a reason and the typed short address.
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -7,11 +7,13 @@ import { inputCls } from "@/components/ui";
 import { useT } from "@/lib/i18n-client";
 import { consoleDict } from "@/lib/platform/console-dict";
 import type { ActionResult } from "@/lib/platform/console";
-import { changePlanAction, deleteDemoAction, reactivateAction, setAiCapAction, suspendAction } from "../../actions";
+import { changePlanAction, deleteDemoAction, grantUiaAction, reactivateAction, setAiCapAction, suspendAction } from "../../actions";
 
-type Kind = "suspend" | "reactivate" | "plan" | "cap" | "delete";
+type Kind = "suspend" | "reactivate" | "plan" | "cap" | "uia" | "delete";
 interface Props {
   tenantId: string; name: string; slug: string; status: string; plan: string; cap: number; aiPct: number; demo: boolean;
+  /** UIA left this month including packs (null: unknown). */
+  uiaLeft?: number | null;
   suspendReasons: readonly string[]; changeReasons: readonly string[];
   /** A live Stripe subscription controls the plan: the manual change is blocked. */
   planLocked?: boolean;
@@ -27,6 +29,7 @@ export function TenantActions(p: Props) {
   const [confirm, setConfirm] = useState("");
   const [plan, setPlan] = useState(p.plan);
   const [cap, setCap] = useState(String(p.cap));
+  const [units, setUnits] = useState("4000");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
   const ref = useRef<HTMLDialogElement>(null);
@@ -40,7 +43,7 @@ export function TenantActions(p: Props) {
 
   function show(k: Kind) {
     setReason(k === "suspend" ? p.suspendReasons[0] : p.changeReasons[0]);
-    setConfirm(""); setPlan(p.plan); setCap(String(p.cap)); setMsg(null); setOpen(k);
+    setConfirm(""); setPlan(p.plan); setCap(String(p.cap)); setUnits("4000"); setMsg(null); setOpen(k);
   }
   function run() {
     setMsg(null);
@@ -51,6 +54,7 @@ export function TenantActions(p: Props) {
         else if (open === "reactivate") r = await reactivateAction({ tenantId: p.tenantId });
         else if (open === "plan") r = await changePlanAction({ tenantId: p.tenantId, plan, reason });
         else if (open === "cap") r = await setAiCapAction({ tenantId: p.tenantId, cap: Number(cap.replace(/[_,.\s]/g, "")), reason });
+        else if (open === "uia") r = await grantUiaAction({ tenantId: p.tenantId, units: Number(units.replace(/[_,.\s]/g, "")), reason });
         else r = await deleteDemoAction({ tenantId: p.tenantId, confirm });
       } catch { r = { ok: false, error: "failed" }; }
       if (r.ok) {
@@ -63,7 +67,7 @@ export function TenantActions(p: Props) {
 
   const needsConfirm = open === "suspend" || open === "delete";
   const disabled = pending || (needsConfirm && confirm.trim().toLowerCase() !== p.slug.toLowerCase());
-  const title = open ? t(`act.${{ suspend: "suspendTitle", reactivate: "reactivateTitle", plan: "planTitle", cap: "capTitle", delete: "deleteTitle" }[open]}`, { name: p.name }) : "";
+  const title = open ? t(`act.${{ suspend: "suspendTitle", reactivate: "reactivateTitle", plan: "planTitle", cap: "capTitle", uia: "uiaTitle", delete: "deleteTitle" }[open]}`, { name: p.name }) : "";
   const danger = open === "suspend" || open === "delete";
 
   return (
@@ -72,6 +76,7 @@ export function TenantActions(p: Props) {
         {p.status !== "deleted" && <>
           <button type="button" onClick={() => show("plan")} disabled={p.planLocked} aria-describedby={p.planLocked ? "ta-locked" : undefined}
             className={`${btn} border-line bg-surface text-ink hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50`}>{t("act.plan")}</button>
+          <button type="button" onClick={() => show("uia")} className={`${btn} border-line bg-surface text-ink hover:bg-canvas`}>{t("act.uia")}</button>
           <button type="button" onClick={() => show("cap")} className={`${btn} border-line bg-surface text-ink hover:bg-canvas`}>{t("act.cap")}</button>
           {p.status === "suspended"
             ? <button type="button" onClick={() => show("reactivate")} className={`${btn} border-brand bg-brand text-on-brand hover:bg-brand-dark`}>{t("act.reactivate")}</button>
@@ -93,7 +98,7 @@ export function TenantActions(p: Props) {
           {open === "plan" && (
             <label className="block text-sm font-medium">{t("act.newPlan")}
               <select className={`${inputCls} mt-1`} value={plan} onChange={(e) => setPlan(e.target.value)}>
-                {["free", "pro", "business"].map((x) => <option key={x} value={x}>{t(`plan.${x}`)}</option>)}
+                {["free", "basic", "pro", "business"].map((x) => <option key={x} value={x}>{t(`plan.${x}`)}</option>)}
               </select>
             </label>
           )}
@@ -103,7 +108,13 @@ export function TenantActions(p: Props) {
               <span className="mt-1 block text-xs font-normal text-muted">{t("act.capHint", { cap: p.cap.toLocaleString(), pct: p.aiPct })}</span>
             </label>
           )}
-          {(open === "suspend" || open === "plan" || open === "cap") && (
+          {open === "uia" && (
+            <label className="block text-sm font-medium">{t("act.uiaUnits")}
+              <input className={`${inputCls} mt-1 tabular-nums`} inputMode="numeric" value={units} onChange={(e) => setUnits(e.target.value)} maxLength={7} />
+              <span className="mt-1 block text-xs font-normal text-muted">{t("act.uiaHint", { left: p.uiaLeft == null ? "—" : p.uiaLeft.toLocaleString() })}</span>
+            </label>
+          )}
+          {(open === "suspend" || open === "plan" || open === "cap" || open === "uia") && (
             <label className="block text-sm font-medium">{t("act.reason")}
               <select className={`${inputCls} mt-1`} value={reason} onChange={(e) => setReason(e.target.value)}>
                 {(open === "suspend" ? p.suspendReasons : p.changeReasons).map((x) => <option key={x} value={x}>{t(`${open === "suspend" ? "rs" : "rc"}.${x}`)}</option>)}

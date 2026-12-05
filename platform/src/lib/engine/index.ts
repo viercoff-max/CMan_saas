@@ -1,6 +1,7 @@
 // Conversation engine: one entry point for webhooks and the simulator.
 // Pipeline: dedupe -> store inbound -> silence checks -> language -> deterministic escalation -> pending offer
 //           -> order flow (templates only) -> knowledge (retrieval + LLM + validator) -> cross-sell -> store reply.
+// Plan Gratis (no AI): after the deterministic escalation, the business's options menu answers (lib/menu).
 import { HUMAN_OWNED_STATUSES, type AgentSettings, type Conversation, type EngineReply, type InboundEvent, type OrdersConnector } from "../types";
 import { getData } from "../data";
 import { ALWAYS_ON_SECTIONS, getEffectiveSectionContent } from "../context/section-repo";
@@ -22,6 +23,9 @@ import { INBOUND_WINDOW_MS, isLookupBlocked, MAX_INBOUND_PER_WINDOW, recordInbou
 import { isAffirmative, isComplaint, isGreetingOnly, isNegative, looksLikeInjection, maskEmailsInText, redactForLLM, redactPII } from "./text";
 import { validateReply } from "./validate";
 import { isLegacyDefault } from "../context/settings";
+import { menuStep } from "../menu/step";
+import { enforceMpPlanCached } from "../billing/mp-flows";
+import { freeConversationOverLimit } from "../plans/limits";
 
 // Re-export pure helpers (handy for tests and other modules).
 export { detectActionRequest, detectEscalation } from "./escalate";
@@ -58,6 +62,10 @@ export interface EngineState {
   capOffered?: boolean;
   /** When the inbound throttle message was sent (ms epoch); the bot stays silent until the window clears. */
   throttledAt?: number;
+  /** Plan Gratis: where the customer is in the options menu (ids of the opened sub-menus). */
+  menu?: { path: string[] };
+  /** Plan Gratis: the UTC month (YYYY-MM) this conversation was counted in (monthly conversation limit). */
+  monthKey?: string;
 }
 
 /** InboundEvent plus optional engine-only fields (types.ts is shared; channels may pass `media`). */
@@ -114,7 +122,7 @@ export async function handleInbound(ev: EngineInboundEvent, deps: EngineDeps = {
   if (conv.status === "resolved") await data.conversations.setStatus(tenantId, conv.id, "bot");
 
   const state = { ...(conv.state as EngineState) };
-  if (conv.status === "resolved") { state.misses = 0; state.botTurns = 0; delete state.offer; state.capOffered = false; }
+  if (conv.status === "resolved") { state.misses = 0; state.botTurns = 0; delete state.offer; state.capOffered = false; delete state.menu; }
   // Media placeholders ("[Foto] ...") carry no language signal of their own: detect on the caption only.
   const langText = media ? media.caption : text;
   const lang = langText ? detectLanguage(langText, state.lang ?? settings.languageDefault ?? "es") : (state.lang ?? settings.languageDefault ?? "es");
@@ -170,6 +178,9 @@ async function pipeline(ctx: Ctx): Promise<EngineReply> {
     return escalate(ctx, "human_request", "human_request", { intent: "action_request" }, { intro: C.actionRequestIntro(ctx.lang, ctx.tone) });
   }
 
+  // Plan Gratis: no AI and no order lookups; the options menu answers and everything else goes to the team.
+  if (await planOf(ctx.tenantId) === "free") return menuAnswer(ctx);
+
   // Pending offer ("¿quieres que te comunique con una persona?")
   if (state.offer) {
     const offer = state.offer;
@@ -210,6 +221,38 @@ async function pipeline(ctx: Ctx): Promise<EngineReply> {
 
   // 4. Knowledge answer (RAG-lite)
   return knowledgeAnswer(ctx, injection);
+}
+
+/** The tenant's plan; null when it cannot be read (no tenants row, e.g. engine unit tests): the AI path decides then. */
+async function planOf(tenantId: string): Promise<string | null> {
+  // Mercado Pago: a plan whose paid period ran out goes back to Gratis first (cached, no-op without Mercado Pago).
+  await enforceMpPlanCached(tenantId);
+  try { return (await getData().tenants.get(tenantId))?.plan ?? null; } catch { return null; }
+}
+
+/** Plan Gratis: one step through the business's options menu. No menu yet, "talk to a person" or 3 misses in a row -> team. */
+async function menuAnswer(ctx: Ctx): Promise<EngineReply> {
+  const { state } = ctx;
+  let saved: Awaited<ReturnType<ReturnType<typeof getData>["menus"]["get"]>> = null;
+  try { saved = await getData().menus.get(ctx.tenantId); } catch (e) { console.error("[engine] menu read failed:", e instanceof Error ? e.message : "error"); }
+  if (!saved) return escalate(ctx, "no_answer", "no_answer", { intent: "menu_missing" });
+  // Monthly limit of the free plan: a NEW conversation past it goes straight to the team (nothing is lost).
+  if (ctx.conv.channel !== "simulator" && await freeConversationOverLimit(ctx.tenantId, ctx.conv.id, state, ctx.now)) {
+    delete state.menu;
+    return escalate(ctx, "no_answer", "no_answer", { intent: "plan_limit" });
+  }
+  const path = !state.menu || isGreetingOnly(ctx.text) ? null : state.menu.path;
+  const step = menuStep(saved.menu, path, ctx.text, ctx.lang === "en" ? "en" : "es");
+  if (step.kind === "handoff") {
+    delete state.menu;
+    return escalate(ctx, "human_request", "human_request", { intent: "menu_handoff" });
+  }
+  if (step.intent === "menu_retry") {
+    state.misses = (state.misses ?? 0) + 1;
+    if (state.misses > MAX_MISSES) { delete state.menu; return escalate(ctx, "no_answer", "no_answer", { intent: "menu_no_match" }); }
+  } else state.misses = 0;
+  state.menu = { path: step.path };
+  return finish(ctx, step.text, { intent: step.intent }, { plain: true });
 }
 
 /** DB-backed cross-conversation limiter bound to this tenant and clock. Fails open on DB errors (logged). */
@@ -355,10 +398,11 @@ async function crossSellFor(ctx: Ctx, intent: "order_status" | "product_question
 }
 
 // ---------------- reply / escalation ----------------
-async function finish(ctx: Ctx, body: string, meta: Record<string, unknown>, opts: { noHello?: boolean } = {}): Promise<EngineReply> {
+/** `plain`: the menu's own text as is (no extra hello, no "¿te comunico con una persona?" after many turns). */
+async function finish(ctx: Ctx, body: string, meta: Record<string, unknown>, opts: { noHello?: boolean; plain?: boolean } = {}): Promise<EngineReply> {
   const { state } = ctx;
   let text = body;
-  if (!state.greeted && !opts.noHello) {
+  if (!state.greeted && !opts.noHello && !opts.plain) {
     const custom = customText(ctx.settings.greeting, "greeting");
     const hello = custom && ctx.lang === ctx.settings.languageDefault
       ? (custom.split(/(?<=[.!])\s+/)[0] ?? custom)
@@ -368,7 +412,7 @@ async function finish(ctx: Ctx, body: string, meta: Record<string, unknown>, opt
   }
   state.greeted = true;
   state.botTurns = (state.botTurns ?? 0) + 1;
-  if (state.botTurns >= MAX_BOT_TURNS && !state.capOffered && !state.offer) {
+  if (!opts.plain && state.botTurns >= MAX_BOT_TURNS && !state.capOffered && !state.offer) {
     text += `\n\n${T.capOffer(ctx.lang, ctx.tone)}`;
     state.capOffered = true;
     state.offer = { reason: "human_request" };

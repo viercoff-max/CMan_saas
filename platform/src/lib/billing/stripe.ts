@@ -2,6 +2,7 @@
 // never reach the browser. With STRIPE_SECRET_KEY empty billing is OFF and the whole app behaves as before.
 // Logs carry codes only (never amounts, e-mails or tax data).
 import Stripe from "stripe";
+import { billingProvider } from "./provider";
 
 /** Pinned on purpose: the SDK types and our field reads match exactly this API version. */
 export const STRIPE_API_VERSION = "2026-11-18.endive" as const;
@@ -9,15 +10,15 @@ export const STRIPE_API_VERSION = "2026-11-18.endive" as const;
 type Env = Record<string, string | undefined>;
 const clean = (v: string | undefined) => v?.trim() ?? "";
 
-/** Billing is on only when a secret key is configured. */
+/** Stripe billing is on only with BILLING_PROVIDER=stripe AND a secret key (off by default since 2026-12-04). */
 export function billingEnabled(env: Env = process.env): boolean {
-  return clean(env.STRIPE_SECRET_KEY) !== "";
+  return billingProvider(env) === "stripe" && clean(env.STRIPE_SECRET_KEY) !== "";
 }
 
 /** "test" / "live" from the key prefix (a boolean-like fact, never the key itself). null = billing off. */
 export function stripeMode(env: Env = process.env): "test" | "live" | null {
   const k = clean(env.STRIPE_SECRET_KEY);
-  if (!k) return null;
+  if (!k || billingProvider(env) !== "stripe") return null;
   return k.startsWith("sk_live_") || k.startsWith("rk_live_") ? "live" : "test";
 }
 

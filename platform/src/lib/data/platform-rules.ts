@@ -33,8 +33,13 @@ export function normalizeTenantPatch(p: PlatformTenantPatch): PlatformTenantPatc
     out.status = p.status;
   }
   if (p.plan !== undefined) {
-    if (!["free", "pro", "business"].includes(p.plan)) throw new DataValidationError("plan");
+    if (!["free", "basic", "pro", "business"].includes(p.plan)) throw new DataValidationError("plan");
     out.plan = p.plan;
+  }
+  if (p.aiMonthlyUia !== undefined) {
+    const n = p.aiMonthlyUia;
+    if (!Number.isInteger(n) || n < 0 || n > 10_000_000) throw new DataValidationError("aiMonthlyUia");
+    out.aiMonthlyUia = n;
   }
   if (p.aiMonthlyTokenCap !== undefined) {
     const n = p.aiMonthlyTokenCap;
@@ -57,7 +62,7 @@ export function auditArgs(q: PlatformAuditQuery): { prefixes: string[]; limit: n
 }
 
 export const emptyPlatformStats = (): PlatformStats => ({
-  tenants: { total: 0, active: 0, suspended: 0, deleted: 0, free: 0, pro: 0, business: 0 },
+  tenants: { total: 0, active: 0, suspended: 0, deleted: 0, free: 0, basic: 0, pro: 0, business: 0 },
   byDay: [], waiting: 0, urgent: 0, urgentTenants: 0, oldestUrgentAt: null, channels: [], channelErrors: [],
   aiInputTokens: 0, aiOutputTokens: 0, legalHolds: 0, legalHoldTenants: 0, activity: [],
 });

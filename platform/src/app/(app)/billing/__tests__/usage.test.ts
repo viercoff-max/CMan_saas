@@ -1,29 +1,28 @@
-// "Plan y uso" math: the AI usage meter (cap 0, over cap, remaining never negative), the renewal date (1st of next
+// "Plan y uso" math: the UIA meter (no UIA, ran out, packs, remaining never negative), the renewal date (1st of next
 // month, UTC), the monthly conversation count, and the loader on the temp SQLite store (tenant-scoped).
 import "@/lib/channels/__tests__/env-secrets";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { getData } from "@/lib/data";
 import { loadUsageSummary } from "../data";
-import { countConversationsThisMonth, monthStart, renewalDate, usageMeter } from "../usage";
+import { countConversationsThisMonth, monthStart, renewalDate, uiaMeter } from "../usage";
 
-describe("usageMeter", () => {
-  it("normal usage", () => {
-    expect(usageMeter(1000, 300, 120)).toEqual({ used: 420, cap: 1000, percent: 42, remaining: 580, overCap: false, noCap: false });
-    expect(usageMeter(3, 1, 0).percent).toBe(33); // rounded down
-    expect(usageMeter(1000, 0, 0)).toMatchObject({ percent: 0, remaining: 1000, overCap: false });
+describe("uiaMeter", () => {
+  it("normal usage of the monthly UIA", () => {
+    expect(uiaMeter({ allowance: 4000, used: 1000, packBalance: 0 })).toEqual({ used: 1000, cap: 4000, percent: 25, remaining: 3000, overCap: false, noCap: false, packBalance: 0 });
+    expect(uiaMeter({ allowance: 3, used: 1, packBalance: 0 }).percent).toBe(33); // rounded down
   });
-  it("cap 0: no budget, 100%, remaining 0", () => {
-    expect(usageMeter(0, 0, 0)).toEqual({ used: 0, cap: 0, percent: 100, remaining: 0, overCap: false, noCap: true });
-    expect(usageMeter(0, 5, 5)).toMatchObject({ noCap: true, overCap: true, remaining: 0, percent: 100 });
+  it("Gratis (no UIA, no pack): no budget, 100%, remaining 0", () => {
+    expect(uiaMeter({ allowance: 0, used: 0, packBalance: 0 })).toEqual({ used: 0, cap: 0, percent: 100, remaining: 0, overCap: false, noCap: true, packBalance: 0 });
   });
-  it("over the cap: percent capped at 100, remaining never negative", () => {
-    expect(usageMeter(1000, 900, 400)).toEqual({ used: 1300, cap: 1000, percent: 100, remaining: 0, overCap: true, noCap: false });
-    expect(usageMeter(1000, 600, 400)).toMatchObject({ percent: 100, remaining: 0, overCap: true });
+  it("monthly UIA used up: the pack keeps the assistant on; with no pack it is over", () => {
+    expect(uiaMeter({ allowance: 4000, used: 4500, packBalance: 3500 })).toEqual({ used: 4500, cap: 4000, percent: 100, remaining: 3500, overCap: false, noCap: false, packBalance: 3500 });
+    expect(uiaMeter({ allowance: 4000, used: 4000, packBalance: 0 })).toMatchObject({ percent: 100, remaining: 0, overCap: true });
+    expect(uiaMeter({ allowance: 0, used: 0, packBalance: 200 })).toMatchObject({ noCap: false, remaining: 200, overCap: false });
   });
   it("garbage in -> safe numbers", () => {
-    expect(usageMeter(-5, -1, Number.NaN)).toMatchObject({ cap: 0, used: 0, remaining: 0, noCap: true });
-    expect(usageMeter("2000", "10", null)).toMatchObject({ cap: 2000, used: 10, remaining: 1990 });
+    expect(uiaMeter({ allowance: -5, used: -1, packBalance: Number.NaN })).toMatchObject({ cap: 0, used: 0, remaining: 0, noCap: true });
+    expect(uiaMeter({ allowance: "2000", used: "10", packBalance: null })).toMatchObject({ cap: 2000, used: 10, remaining: 1990 });
   });
 });
 
@@ -57,28 +56,30 @@ describe("dates", () => {
 });
 
 describe("loadUsageSummary (SQLite)", () => {
-  it("reads the active tenant's plan, tokens and conversations only", async () => {
+  it("reads the active tenant's plan, UIA and conversations only", async () => {
     const data = getData();
     const A = await data.tenants.ensure(`usa-${randomUUID()}`, "A"), B = await data.tenants.ensure(`usb-${randomUUID()}`, "B");
+    await data.platform.updateTenant(A, { plan: "basic", aiMonthlyUia: 4000 });
+    await data.platform.updateTenant(B, { plan: "basic", aiMonthlyUia: 4000 });
     const now = new Date();
-    await data.usage.record(A, { inputTokens: 1000, outputTokens: 500 }, now);
-    await data.usage.record(B, { inputTokens: 9_000_000, outputTokens: 0 }, now);
+    await data.usage.record(A, { inputTokens: 1000, outputTokens: 500, requests: 2 }, now);
+    for (let i = 0; i < 5; i++) await data.usage.record(B, { inputTokens: 10, outputTokens: 0, requests: 1 }, now);
+    await data.usage.addUiaPack(B, { units: 4000, source: "grant", ref: `g-${B}` }, now);
     await data.conversations.getOrCreate(A, "telegram", `a-${randomUUID()}`, "Cliente");
     await data.conversations.getOrCreate(A, "simulator", `sim-${randomUUID()}`, "Prueba");
     await data.conversations.getOrCreate(B, "telegram", `b-${randomUUID()}`, "Otro");
-    const cap = (await data.tenants.get(A))!.aiMonthlyTokenCap;
 
     const a = await loadUsageSummary(A, now);
-    expect(a.ai).toMatchObject({ used: 1500, cap, remaining: cap - 1500 });
+    expect(a.plan).toBe("basic");
+    expect(a.ai).toMatchObject({ used: 2, cap: 4000, remaining: 3998, packBalance: 0 });
     expect(a.conversations).toBe(1);
     expect(a.conversationsCapped).toBe(false);
     expect(a.renewsAt.getTime()).toBe(renewalDate(now).getTime());
     const b = await loadUsageSummary(B, now);
-    expect(b.ai.used).toBe(9_000_000);
-    expect(b.ai.remaining).toBe(Math.max(0, cap - 9_000_000));
+    expect(b.ai).toMatchObject({ used: 5, remaining: 3995 + 4000, packBalance: 4000 });
   });
   it("unknown tenant fails closed (cap 0)", async () => {
     const r = await loadUsageSummary(`nope-${randomUUID()}`);
-    expect(r.ai).toMatchObject({ cap: 0, remaining: 0, noCap: true });
+    expect(r.ai).toMatchObject({ cap: 0, remaining: 0, noCap: true, packBalance: 0 });
   });
 });

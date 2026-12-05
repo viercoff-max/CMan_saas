@@ -63,6 +63,13 @@ describe("role-aware navigation", () => {
     }
   });
   it("admin-only paths", () => {
-    expect(ADMIN_PATHS.sort()).toEqual(["/addons", "/brand", "/channels", "/context", "/sources", "/team", "/tone"]);
+    expect(ADMIN_PATHS.sort()).toEqual(["/addons", "/brand", "/channels", "/context", "/menu", "/sources", "/team", "/tone"]);
+  });
+  it("the options menu shows only to admins of a Gratis business", () => {
+    const on = (role: Session["role"], plan: string | null) => navFor(role, plan).flatMap((g) => g.items.map((i) => i.href)).includes("/menu");
+    expect(on("owner", "free")).toBe(true);
+    expect(on("admin", "free")).toBe(true);
+    expect(on("agent", "free")).toBe(false);
+    for (const p of ["basic", "pro", "business", null]) expect(on("owner", p), String(p)).toBe(false);
   });
 });

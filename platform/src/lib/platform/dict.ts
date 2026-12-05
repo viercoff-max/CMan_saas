@@ -14,6 +14,7 @@ export const platformDict: Dict = {
     "footer.privacy": "Aviso de privacidad",
     "footer.terms": "Términos",
     "footer.deletion": "Eliminar mis datos",
+    "footer.dpa": "Acuerdo de datos",
     "footer.note": "© 2026 {brand} · Soporte al cliente con IA.",
 
     "admin.title": "Clientes",
@@ -72,6 +73,7 @@ export const platformDict: Dict = {
     "footer.privacy": "Privacy notice",
     "footer.terms": "Terms",
     "footer.deletion": "Delete my data",
+    "footer.dpa": "Data agreement",
     "footer.note": "© 2026 {brand} · AI customer support.",
 
     "admin.title": "Customers",

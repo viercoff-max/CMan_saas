@@ -177,7 +177,143 @@ modelo) se cotiza con el modelo predeterminado y se marca «estimado».
 - **Fase C:** que cada negocio elija su modelo según su plan.
 - No verificado: la migración en Supabase real, las pantallas en un navegador con datos reales y `*-live.test.ts`.
 
-## Suscripciones mensuales con Stripe (rama `feat/stripe-billing`, sin publicar)
+## Unidades de IA (UIA) y plan Básico (rama `feat/plans-uia-mercadopago`, sin publicar)
+Plan completo: `docs/PLAN-2026-12-04-uia-freemium-google-mercadopago.md`. Esta parte es la 1a.
+- **Solo Haiku:** todas las conversaciones usan `claude-haiku-5-5`. `ANTHROPIC_MODEL` ya no cambia el modelo, salvo con
+  `ALLOW_MODEL_OVERRIDE=1`, que es solo para pruebas locales. `AI_CAP_PRO` y `AI_CAP_BUSINESS` ya no se usan.
+- **UIA:** 1 UIA es 1 respuesta del asistente.
+  - Por mes: Gratis 0, Básico 4,000, Pro 12,000 y Negocio 40,000.
+  - Los paquetes (`tenant_uia_packs`) no vencen y se usan después de las UIA del mes.
+  - Sin UIA, la conversación pasa al equipo.
+  - El tope de tokens queda como protección oculta: 8,000 tokens por UIA del plan.
+- **Pantallas:**
+  - «Plan y uso» muestra las UIA del mes, el saldo de paquetes y los 4 planes con precio y UIA, igual que `/precios`.
+  - El panel muestra «UIA del mes».
+  - En la consola, cambiar de plan aplica sus UIA. **Regalar UIA** agrega un paquete de hasta 40,000 y queda en la
+    auditoría.
+
+**Orden de publicación:**
+1. Aplicar `supabase/migrations/20261204120000_uia_plans.sql` **antes** de desplegar el código. El código llama a
+   `uia_status` y a `uia_mark_pack_used`; sin la migración, la IA queda bloqueada y pasa todo al equipo.
+2. Correr `supabase/tests/uia_plans.sql` en un proyecto o rama de prueba (`npm test` no la corre).
+
+**⚠ Antes de aplicarla:** la migración deja en 0 UIA a todos los negocios en plan Gratis, así que su asistente deja de
+contestar con IA. Pro y Negocio reciben sus UIA. Revisa en qué plan está cada negocio real, por ejemplo Chefman, y
+cámbialo desde la consola si debe seguir con IA.
+
+### 1b: menú de opciones para el plan Gratis (sin IA)
+- **Qué hace:** en Gratis, el asistente contesta con un menú que el negocio arma en **Menú de opciones** (`/menu`, solo
+  dueños y administradores, solo se ve en Gratis).
+  - Hasta 3 niveles y 9 opciones por nivel. El cliente contesta con el número.
+  - El último número siempre es «Hablar con una persona». `0` vuelve atrás y «menú» empieza de nuevo.
+  - No llama a la IA ni gasta UIA.
+- **Pasa al equipo:** si el cliente pide una persona, si hay una señal de seguridad, después de 3 respuestas que no
+  coinciden con ninguna opción, o si el negocio aún no guarda su menú.
+- **Planes de pago:** siguen con IA aunque tengan un menú guardado.
+- **Orden de publicación:**
+  1. Aplicar `supabase/migrations/20261204130000_tenant_menus.sql` antes de desplegar.
+  2. Correr `supabase/tests/tenant_menus.sql` en un proyecto o rama de prueba.
+- **⚠ Al publicar:** los negocios en Gratis sin menú guardado pasan **todas** sus conversaciones al equipo. Pídeles que
+  guarden su menú; la pantalla ya trae un ejemplo para empezar.
+- **Aún no se aplica:** los límites del plan Gratis (1 canal, 2 personas, 500 conversaciones y 30 días de historial).
+  Hoy solo se muestran en `/precios`.
+
+### 2: entrar con Google
+- **Qué hace:** «Continuar con Google» en `/login` y `/signup`, solo en modo Supabase. Google vuelve a `/auth/callback`.
+  - El inicio de sesión queda en la auditoría como los de contraseña (IP con hash, nunca el correo).
+  - Una persona nueva crea su negocio en `/onboarding`.
+- **Términos:** `/onboarding` pide aceptar los Términos y el Aviso de privacidad (casilla obligatoria) a todo negocio
+  nuevo, también a quien entra con correo. Queda en la auditoría (`tenant.terms_accepted`) con la versión
+  `TERMS_VERSION`, que está en `src/lib/platform/brand.ts`. Cámbiala cuando el abogado apruebe los textos.
+- **El botón no se ve** mientras `GOOGLE_SIGNIN_ENABLED` no sea `1`.
+- **Lo que haces tú, en este orden:**
+  1. En Google Cloud Console: crea un «ID de cliente de OAuth» de tipo «Aplicación web».
+     - Orígenes autorizados: `https://www.holaconversa.com`.
+     - URI de redireccionamiento autorizado: `https://mtujcjprgvqmnushpoph.supabase.co/auth/v1/callback`.
+     - En la pantalla de consentimiento, pon el nombre de la app, el logo y los enlaces a `/privacidad` y `/terminos`.
+       Solo pide correo y perfil.
+  2. En Supabase → Authentication → Sign In / Providers → Google: actívalo y pega el ID y el secreto del cliente.
+     El secreto queda solo en Supabase, nunca en el código ni en Vercel.
+  3. En Supabase → Authentication → URL Configuration: agrega `https://www.holaconversa.com/auth/callback**` a
+     «Redirect URLs».
+  4. En Vercel: `GOOGLE_SIGNIN_ENABLED=1` y vuelve a desplegar.
+  5. Prueba con una cuenta de Google que no tenga negocio. Debe llegar a «Tu negocio» y pedir los Términos.
+- **Misma cuenta:** si alguien ya tenía cuenta con correo y entra con Google con el mismo correo, Supabase usa la misma
+  cuenta, porque Google confirma el correo. No se duplica el negocio.
+
+### 3: cobros con Mercado Pago (Stripe queda apagado)
+- **Qué hace:** con `BILLING_PROVIDER=mercadopago`, el dueño del negocio contrata Básico ($990), Pro ($2,490) o
+  Negocio ($5,990) + IVA desde «Plan y uso». Mercado Pago cobra cada mes y el plan cambia cuando Mercado Pago lo
+  aprueba. Los precios están en `PLAN_PRICE_MXN` (`src/lib/data/rules.ts`), que también usa `/precios`.
+  - **Cambio de plan:** se crea una suscripción nueva; al aprobarse, la anterior se cancela sola.
+  - **Cancelar:** botón con confirmación. Ya no se cobra y el plan sigue hasta la fecha del cobro siguiente; después
+    pasa a Gratis. No se borra nada.
+  - **Pago que falla:** Mercado Pago lo reintenta. Si sigue sin pagarse 14 días después de la fecha
+    (`BILLING_PAST_DUE_GRACE_DAYS`), el negocio pasa a Gratis.
+  - **Paquete de UIA:** 4,000 UIA por $490 + IVA, pago único, solo en planes de pago. Se acredita una sola vez por pago.
+  - **Datos fiscales:** el negocio los deja en «Plan y uso» y tú los ves en la consola, en la ficha del negocio.
+- **Seguridad:**
+  - El webhook verifica la firma `x-signature` y siempre vuelve a leer el estado en Mercado Pago, sin confiar en lo que
+    trae la notificación.
+  - Solo cambia el negocio dueño del id que guardamos nosotros.
+  - Revisamos la referencia, el monto y la moneda.
+- **Stripe:** el código sigue ahí, pero no hace nada sin `BILLING_PROVIDER=stripe`.
+- **Orden de publicación:**
+  1. Aplicar `supabase/migrations/20261204140000_mercadopago.sql` antes de desplegar (solo agrega tablas).
+  2. Correr `supabase/tests/mercadopago.sql` en un proyecto o rama de prueba (`npm test` no la corre).
+- **Lo que haces tú, primero con credenciales de prueba:**
+  1. En Mercado Pago Developers → «Tus integraciones»: crea una aplicación (pagos en línea, suscripciones).
+  2. En «Credenciales de prueba», copia el Access Token (`TEST-...`). Crea dos cuentas de prueba, una vendedora y una
+     compradora, para pagar sin dinero real.
+  3. En «Webhooks», en modo de prueba:
+     - URL: `https://www.holaconversa.com/api/webhooks/mercadopago`.
+     - Eventos: «Pagos» (`payment`), «Planes y suscripciones» (`subscription_preapproval`) y
+       `subscription_authorized_payment`.
+     - Copia la «clave secreta».
+  4. En Vercel:
+     - `BILLING_PROVIDER=mercadopago`, `MP_ACCESS_TOKEN` y `MP_WEBHOOK_SECRET`.
+     - Con `PUBLIC_URL=https://www.holaconversa.com`.
+     - Despliega. Con `TEST-` solo los administradores de la plataforma ven los botones, salvo con
+       `BILLING_TEST_OPEN=1`.
+  5. Prueba con la compradora:
+     - Contratar Básico, cambiar a Pro, cancelar y comprar un paquete.
+     - Revisa la ficha del negocio en la consola.
+  6. Para producción, repite los pasos 2 a 4 con las credenciales de producción (`APP_USR-...`) y el webhook de
+     producción, y quita `BILLING_TEST_OPEN`.
+- **A mano:**
+  - **Factura (CFDI):** se emite con los datos fiscales de la consola. Mercado Pago solo manda su comprobante.
+  - **Reembolso de un paquete:** se hace en el panel de Mercado Pago. Las UIA ya acreditadas no se quitan solas; si
+    hace falta, ajústalas con «Regalar UIA».
+  - **Antes de borrar un negocio que paga:** cancela su suscripción, desde su «Plan y uso» o en Mercado Pago.
+- **No verificado:** nada se probó contra Mercado Pago real. Los pagos se probaron con un Mercado Pago simulado en las
+  pruebas. Falta confirmar con credenciales de prueba:
+  - el formato real de las notificaciones y de la firma;
+  - el campo `next_payment_date`;
+  - que el link de pago de la suscripción acepte cuentas de prueba.
+- **Stripe, si se vuelve a usar:** su migración `20261201120000_billing.sql` todavía no acepta el plan `basic`.
+
+### 4: límites del plan Gratis, conservación por plan y cambio de plan sin cobro (2026-12-04)
+- **Gratis** (`src/lib/plans/limits.ts`), revisado en el servidor:
+  - **1 canal:** conectar un segundo canal responde «El plan Gratis incluye 1 canal»; volver a conectar el mismo sí se
+    puede.
+  - **2 personas:** cuenta los miembros más las invitaciones pendientes.
+  - **500 conversaciones al mes:** desde la conversación nueva número 501 del mes, el menú ya no contesta y la
+    conversación pasa al equipo. No se pierde ningún mensaje.
+- **Conservación por plan** (limpieza `npm run purge`): Gratis 30 días, Básico 90, Pro 180 y Negocio 365.
+  `RETENTION_DAYS` solo aplica si no se puede leer el plan.
+- **Cambio de plan sin cobro:** un administrador de la plataforma (`PLATFORM_ADMIN_EMAILS`) ve en «Plan y uso» una
+  tarjeta para poner el negocio en el que está en cualquier plan, sin Mercado Pago. Es para la cuenta demo (Demo Store)
+  y las pruebas. Usa la misma regla y la misma bitácora que «Cambiar plan» en la consola.
+- **Textos legales** (borrador, `LEGAL_DRAFT = true`), conforme a la LFPDPPP de 2025:
+  - Aviso de privacidad integral y Términos para negocios.
+  - Acuerdo de tratamiento de datos (contrato de encargo) nuevo, en `/acuerdo-de-datos`.
+  - Faltan los datos de `brand.ts` y la revisión de un abogado.
+
+**Pendiente:**
+- Aplicar los límites de los planes de pago (canales, personas, documentos). Hoy solo se muestran en `/precios`.
+
+## Suscripciones mensuales con Stripe (rama `feat/stripe-billing`, sin publicar; APAGADO desde el 2026-12-04)
+> Desde el 2026-12-04 el proveedor es Mercado Pago (arriba). Stripe solo se enciende con `BILLING_PROVIDER=stripe`.
 Plan completo: `docs/PLAN-2026-12-01-stripe-suscripciones.md`. **Sin `STRIPE_SECRET_KEY` la plataforma funciona
 exactamente como hoy** («Contactar con un agente de ventas», sin botones de pago); solo Gratis deja de tener el botón de
 ventas. Modelo: **Pro** con precio fijo (el dueño del negocio se suscribe con tarjeta desde «Plan y uso»), **Negocio**
@@ -218,7 +354,7 @@ manda su recibo; tú emites la factura con los datos fiscales que el negocio cap
    `AI_CAP_BUSINESS` (10 000 000): tope de IA que recibe el negocio al activarse el plan (nunca se baja un tope más alto
    puesto a mano); `BILLING_PAST_DUE_GRACE_DAYS` (14); `STRIPE_TEST_OPEN` (solo pruebas, ver arriba).
 5. Crear el endpoint del webhook **con la versión de API `2026-11-18.endive`** (Developers → Webhooks → *Add endpoint* →
-   *Show advanced options* → *API version*): **`https://holaconversa.com/api/webhooks/stripe`**, con estos 6 eventos y
+   *Show advanced options* → *API version*): **`https://www.holaconversa.com/api/webhooks/stripe`**, con estos 6 eventos y
    ninguno más: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
    `customer.subscription.deleted`, `invoice.payment_failed`, `invoice.paid`. Copia su *signing secret* (`whsec_…`) a
    `STRIPE_WEBHOOK_SECRET` y vuelve a desplegar. El webhook usa cada evento solo como aviso y lee la suscripción actual

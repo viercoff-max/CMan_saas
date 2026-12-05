@@ -20,7 +20,7 @@ import { billingConfig, getProPrice, pastDueGraceDays, publicBaseUrl, setStripeF
 import { DEMO_ACTOR } from "@/lib/demo/content";
 import { DEMO_BUSINESS_ACTION } from "@/lib/demo/business";
 
-const ENV_KEYS = ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID", "STRIPE_BUSINESS_PRODUCT_ID", "STRIPE_TEST_OPEN", "PLATFORM_ADMIN_EMAILS", "PUBLIC_URL", "BILLING_PAST_DUE_GRACE_DAYS"] as const;
+const ENV_KEYS = ["BILLING_PROVIDER", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID", "STRIPE_BUSINESS_PRODUCT_ID", "STRIPE_TEST_OPEN", "PLATFORM_ADMIN_EMAILS", "PUBLIC_URL", "BILLING_PAST_DUE_GRACE_DAYS"] as const;
 const saved: Record<string, string | undefined> = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 afterAll(() => { for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
 const sid = (p: string) => `${p}_${randomUUID().replace(/-/g, "")}`;
@@ -67,7 +67,7 @@ beforeEach(() => {
   behaviour = {};
   for (const k of ENV_KEYS) delete process.env[k];
   // Test keys with the payment screens open (STRIPE_TEST_OPEN) unless a test says otherwise.
-  Object.assign(process.env, { STRIPE_SECRET_KEY: "sk_test_dummy_key_not_real", STRIPE_PRO_PRICE_ID: PRO, STRIPE_BUSINESS_PRODUCT_ID: BIZ, STRIPE_TEST_OPEN: "1", PUBLIC_URL: "https://inbox.test" });
+  Object.assign(process.env, { BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_dummy_key_not_real", STRIPE_PRO_PRICE_ID: PRO, STRIPE_BUSINESS_PRODUCT_ID: BIZ, STRIPE_TEST_OPEN: "1", PUBLIC_URL: "https://inbox.test" });
   setStripeForTests(fakeStripe());
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -436,7 +436,7 @@ describe("a customer deleted at Stripe is recreated and re-linked", () => {
     const t = await newTenant("Mode recorded");
     await startCheckout(actor(t), "pro", BASE);
     expect((await getData().billing.get(t.tenantId))?.livemode).toBe(false); // sk_test_
-    process.env.STRIPE_SECRET_KEY = "sk_live_dummy_not_real";
+    process.env.BILLING_PROVIDER = "stripe"; process.env.STRIPE_SECRET_KEY = "sk_live_dummy_not_real";
     const u = await newTenant("Mode recorded live");
     await startCheckout(actor(u), "pro", BASE);
     expect((await getData().billing.get(u.tenantId))?.livemode).toBe(true);
@@ -476,7 +476,7 @@ describe("test keys never reach a real customer (H3)", () => {
     const o = await addOwner(t);
     expect(await startCheckout(actor(t, { userId: o.userId }), "pro", BASE)).toMatchObject({ ok: true }); // STRIPE_TEST_OPEN=1 from beforeEach
     delete process.env.STRIPE_TEST_OPEN;
-    process.env.STRIPE_SECRET_KEY = "sk_live_dummy_not_real";
+    process.env.BILLING_PROVIDER = "stripe"; process.env.STRIPE_SECRET_KEY = "sk_live_dummy_not_real";
     const u = await newTenant("Live key");
     const uo = await addOwner(u);
     expect(await startCheckout(actor(u, { userId: uo.userId }), "pro", BASE)).toMatchObject({ ok: true });
@@ -516,10 +516,10 @@ describe("return URLs come from PUBLIC_URL only (no Host-header fallback)", () =
   });
   it("billingConfig says exactly which variable is missing (names only)", () => {
     expect(billingConfig({})).toEqual({ enabled: false, mode: null, missing: [], quotesReady: false });
-    expect(billingConfig({ STRIPE_SECRET_KEY: "sk_test_x" })).toMatchObject({ enabled: true, mode: "test", missing: ["STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID", "PUBLIC_URL"], quotesReady: false });
-    expect(billingConfig({ STRIPE_SECRET_KEY: "sk_live_x", STRIPE_WEBHOOK_SECRET: "w", STRIPE_PRO_PRICE_ID: "p", PUBLIC_URL: "https://a.test", STRIPE_BUSINESS_PRODUCT_ID: "prod_1" }))
+    expect(billingConfig({ BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_x" })).toMatchObject({ enabled: true, mode: "test", missing: ["STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID", "PUBLIC_URL"], quotesReady: false });
+    expect(billingConfig({ BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_live_x", STRIPE_WEBHOOK_SECRET: "w", STRIPE_PRO_PRICE_ID: "p", PUBLIC_URL: "https://a.test", STRIPE_BUSINESS_PRODUCT_ID: "prod_1" }))
       .toEqual({ enabled: true, mode: "live", missing: [], quotesReady: true });
-    expect(JSON.stringify(billingConfig({ STRIPE_SECRET_KEY: "sk_test_secretvalue" }))).not.toContain("secretvalue");
+    expect(JSON.stringify(billingConfig({ BILLING_PROVIDER: "stripe", STRIPE_SECRET_KEY: "sk_test_secretvalue" }))).not.toContain("secretvalue");
   });
   it("the past-due grace is 14 days unless BILLING_PAST_DUE_GRACE_DAYS is a valid number (empty is not zero)", () => {
     expect(pastDueGraceDays({})).toBe(14);
@@ -540,7 +540,7 @@ describe("fiscal data actions need billing on (and audit only real deletions)", 
     delete process.env.STRIPE_SECRET_KEY; setStripeForTests(null);
     expect(await saveTaxInfoAction({ status: "idle" }, form(ok))).toEqual({ status: "failed" });
     expect(await getData().billing.getTaxInfo(t.tenantId)).toBeNull();
-    process.env.STRIPE_SECRET_KEY = "sk_test_dummy_key_not_real"; delete process.env.STRIPE_TEST_OPEN; setStripeForTests(fakeStripe());
+    process.env.BILLING_PROVIDER = "stripe"; process.env.STRIPE_SECRET_KEY = "sk_test_dummy_key_not_real"; delete process.env.STRIPE_TEST_OPEN; setStripeForTests(fakeStripe());
     expect(await saveTaxInfoAction({ status: "idle" }, form(ok))).toEqual({ status: "failed" });
     expect(await getData().billing.getTaxInfo(t.tenantId)).toBeNull();
   });

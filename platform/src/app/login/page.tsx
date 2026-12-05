@@ -12,6 +12,7 @@ import { clientIp } from "@/lib/security/client-ip";
 import { Button, Field, inputCls } from "@/components/ui";
 import { NOINDEX } from "@/lib/platform/seo";
 import { AuthCard, Notice, linkCls } from "./AuthCard";
+import { GoogleButton } from "./GoogleButton";
 
 // Generic hint shown with the error: never says which field was wrong or that the account is locked.
 const loginDict: Dict = {
@@ -19,7 +20,10 @@ const loginDict: Dict = {
   en: { "login.hint": "After several failed attempts, wait 15 minutes before trying again." },
 };
 
-const NOTICES: Record<string, string> = { confirmed: "login.confirmed", link_invalid: "login.linkInvalid", password_changed: "login.passwordChanged" };
+const NOTICES: Record<string, string> = {
+  confirmed: "login.confirmed", link_invalid: "login.linkInvalid", password_changed: "login.passwordChanged", google_failed: "login.googleFailed",
+};
+const ERROR_NOTICES = new Set(["link_invalid", "google_failed"]);
 
 type Search = { error?: string; next?: string; notice?: string };
 
@@ -88,7 +92,8 @@ async function SupabaseLogin({ searchParams }: { searchParams: Promise<Search> }
   const noticeKey = notice ? NOTICES[notice] : undefined;
   return (
     <AuthCard title={t("login.title")}>
-      {noticeKey && <Notice tone={notice === "link_invalid" ? "error" : "info"}>{t(noticeKey)}</Notice>}
+      {noticeKey && <Notice tone={ERROR_NOTICES.has(notice!) ? "error" : "info"}>{t(noticeKey)}</Notice>}
+      <GoogleButton next={nextPath} label={t("login.google")} or={t("login.or")} />
       <form action={action} className="space-y-4">
         <input type="hidden" name="next" value={nextPath} />
         <Field label={t("login.email")}><input name="email" type="email" required autoFocus autoComplete="username" maxLength={320} className={inputCls} /></Field>

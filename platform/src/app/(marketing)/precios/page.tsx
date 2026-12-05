@@ -1,57 +1,83 @@
-// Plans. Stripe billing OFF (no STRIPE_SECRET_KEY): as before, every paid plan is quoted by a sales agent (/contacto)
-// and nothing is charged from this site. Billing ON: Pro shows its real Stripe price and "Crear cuenta y suscribirme"
-// (sign up, then pay from "Plan y uso"); Negocio is still quoted by a sales agent. Gratis never has a sales button.
+// Plans and prices (single source: lib/platform/content.ts `pricing`). Gratis answers with an options menu (no AI);
+// Básico, Pro and Negocio include AI units (1 UIA = 1 answer from the assistant). Prices are monthly in MXN + IVA.
 import type { Metadata } from "next";
+import Link from "next/link";
 import { getLocale } from "@/lib/i18n";
-import { Card, LinkButton } from "@/components/ui";
-import { pricing } from "@/lib/platform/content";
+import { pricing, type PricingPlan } from "@/lib/platform/content";
 import { publicMetadata } from "@/lib/platform/seo";
-import { getProPrice, stripeMode, testOpen } from "@/lib/billing/stripe";
-import { priceLine } from "@/lib/billing/format";
 
 export async function generateMetadata(): Promise<Metadata> {
   const c = pricing[await getLocale()];
   return publicMetadata({ title: c.metaTitle, description: c.metaDescription });
 }
 
+const RECOMMENDED = "pro";
+const cta = "flex min-h-12 w-full items-center justify-center rounded-full border-2 border-ink px-4 text-sm font-semibold transition hover:-translate-x-0.5 hover:-translate-y-0.5";
+
 export default async function PricingPage() {
   const locale = await getLocale();
   const c = pricing[locale];
-  // null when Stripe is off, not configured or unreachable: then Pro looks as before. With TEST keys the public site never
-  // offers payment (unless STRIPE_TEST_OPEN=1): a real visitor must not be sent to a checkout that only takes test cards.
-  const proPrice = stripeMode() === "test" && !testOpen() ? null : await getProPrice();
+  const n = new Intl.NumberFormat(locale === "es" ? "es-MX" : "en-US");
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10 md:px-8 md:py-14">
-      <h1 className="text-3xl font-bold tracking-tight text-ink md:text-4xl">{c.title}</h1>
-      <p className="mt-3 max-w-2xl text-base text-muted">{proPrice ? c.leadBilling : c.lead}</p>
-      <ul className="mt-8 grid gap-4 md:grid-cols-3">
-        {c.plans.map((p) => {
-          const payPro = p.id === "pro" && !!proPrice;
+    <div className="mx-auto max-w-7xl px-4 py-10 md:px-8 md:py-14">
+      <h1 className="text-4xl font-extrabold tracking-tight text-ink md:text-5xl">{c.title}</h1>
+      <p className="mt-4 max-w-2xl text-base leading-relaxed text-muted md:text-lg">{c.lead}</p>
+
+      <ul className="mt-12 grid gap-6 md:grid-cols-2 xl:grid-cols-4">
+        {c.plans.map((p: PricingPlan) => {
+          const rec = p.id === RECOMMENDED;
           return (
-            <li key={p.name}>
-              <Card className="flex h-full flex-col">
-                <h2 className="text-xl font-semibold text-ink">{p.name}</h2>
-                <p className="mt-1 text-sm text-muted">{p.for}</p>
-                {payPro && proPrice && <p className="mt-2 text-lg font-semibold text-ink" data-testid="pro-price">{priceLine(proPrice, locale)}</p>}
-                {p.id !== "free" && (
-                  <div className="mt-4">
-                    {payPro ? <LinkButton href="/signup?next=/billing">{c.subscribeCta}</LinkButton> : <LinkButton href={`/contacto?plan=${p.id}`}>{c.salesCta}</LinkButton>}
-                  </div>
-                )}
-                <ul className="mt-4 flex-1 space-y-2 text-sm text-ink">
-                  {p.items.map((i) => (
-                    <li key={i} className="flex gap-2"><span aria-hidden="true" className="text-brand">✓</span>{i}</li>
-                  ))}
-                </ul>
-                {!payPro && (
-                  <div className="mt-6"><LinkButton href="/signup" variant={p.id === "free" ? "primary" : "secondary"}>{c.cta}</LinkButton></div>
-                )}
-              </Card>
+            <li key={p.id} data-testid={`plan-${p.id}`}
+              className={`relative flex flex-col rounded-2xl bg-surface p-6 ${rec ? "border-2 border-ink shadow-[6px_6px_0_var(--ink)]" : "border border-line"}`}>
+              {rec && <span className="absolute -top-3 left-6 rounded-full border-2 border-ink bg-brand px-3 py-0.5 text-xs font-semibold text-on-brand">{c.recommended}</span>}
+              <h2 className="text-2xl font-extrabold text-ink">{p.name}</h2>
+              <p className="mt-1 text-sm text-muted xl:min-h-10">{p.for}</p>
+
+              <p className="mt-5 flex items-baseline gap-1.5">
+                <span className="text-4xl font-extrabold tracking-tight text-ink [font-family:var(--heading-font)]">{p.price === 0 ? c.freePrice : `$${n.format(p.price)}`}</span>
+                <span className="text-sm text-muted">{c.perMonth}</span>
+              </p>
+              <p className="text-xs text-muted">{p.price === 0 ? c.freeTax : c.plusTax}</p>
+
+              <div className="mt-5 rounded-xl bg-brand-soft px-4 py-3 xl:min-h-20">
+                {p.uia === null
+                  ? <p className="font-mono text-lg font-medium text-ink">{c.noAi}</p>
+                  : <p className="font-mono text-lg font-medium text-ink">{n.format(p.uia)} <span className="font-sans text-sm font-normal text-muted">{c.uiaUnit}</span></p>}
+                <p className="mt-0.5 text-xs text-muted">{p.volume}</p>
+              </div>
+
+              <Link href={`/signup?plan=${p.id}`}
+                className={`${cta} mt-5 ${rec ? "bg-brand text-on-brand shadow-[3px_3px_0_var(--ink)] hover:shadow-[5px_5px_0_var(--ink)]" : "bg-surface text-ink"}`}>{p.cta}</Link>
+
+              <ul className="mt-5 flex-1 space-y-2.5 text-sm text-ink">
+                {p.items.map((i) => (
+                  <li key={i} className="flex gap-2"><span aria-hidden="true" className="font-bold text-brand">✓</span>{i}</li>
+                ))}
+                {p.missing.map((i) => (
+                  <li key={i} className="flex gap-2 text-muted"><span aria-hidden="true">—</span><span><span className="sr-only">{locale === "es" ? "No incluye: " : "Not included: "}</span>{i}</span></li>
+                ))}
+              </ul>
             </li>
           );
         })}
       </ul>
-      <p className="mt-6 text-sm text-muted">{c.note}</p>
+
+      <div className="mt-8 grid gap-6 md:grid-cols-2">
+        <section className="rounded-2xl border border-line bg-surface p-6">
+          <h2 className="text-lg font-extrabold text-ink">{c.uiaTitle}</h2>
+          <p className="mt-2 text-sm leading-relaxed text-muted">{c.uiaBody}</p>
+        </section>
+        <section className="rounded-2xl border border-line bg-surface p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-extrabold text-ink">{c.packTitle}</h2>
+            <span className="rounded-full border border-line bg-canvas px-3 py-1 font-mono text-xs text-ink">{c.packChip}</span>
+          </div>
+          <p className="mt-2 text-sm leading-relaxed text-muted">{c.packBody}</p>
+        </section>
+      </div>
+
+      <p className="mt-8 text-sm leading-relaxed text-muted">{c.whatsappNote}</p>
+      <p className="mt-3 text-sm leading-relaxed text-muted">{c.note}</p>
     </div>
   );
 }

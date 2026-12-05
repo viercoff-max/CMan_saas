@@ -25,7 +25,8 @@ const suspendedDict: Dict = {
   en: { "susp.title": "Account suspended", "susp.body": "Access to your business is suspended. If you think this is a mistake, contact platform support." },
 };
 
-const KEYS = ["onb.name", "onb.slug", "onb.slugHint", "onb.submit", "onb.errName", "onb.errSlugFormat", "onb.errSlug", "onb.errLimit", "onb.errFailed"];
+const KEYS = ["onb.name", "onb.slug", "onb.slugHint", "onb.submit", "onb.errName", "onb.errSlugFormat", "onb.errSlug", "onb.errLimit", "onb.errFailed",
+  "onb.terms", "onb.termsLink", "onb.privacyLink", "onb.errTerms"];
 
 async function BrandStep() {
   const st = await getAuthState();

@@ -16,6 +16,7 @@ import { BillingBanner } from "./BillingBanner";
 import { billingVisibleTo } from "@/lib/billing/access";
 import { enforcePastDueGrace } from "@/lib/billing/webhook";
 import { getData } from "@/lib/data";
+import { enforceMpPlanCached } from "@/lib/billing/mp-flows";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const locale = await getLocale();
   const tenantName = session.tenants.find((t) => t.id === session.tenantId)?.name || session.tenantId;
   const supabaseMode = authBackend() === "supabase";
-  const [{ counts }, brand, demo, billingStatus] = await Promise.all([
+  const [{ counts }, brand, demo, billingStatus, plan] = await Promise.all([
     loadInboxCounts(session.tenantId), // same loader as the inbox banner and the dashboard KPI
     // Tenant theme computed HERE (server side) and applied as an inline style: no flash of the default colours.
     loadShellBrand(session.tenantId, tenantName),
@@ -40,6 +41,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       await enforcePastDueGrace(session.tenantId).catch(() => false);
       return (await getData().billing.get(session.tenantId))?.status ?? null;
     }).catch(() => null),
+    // Mercado Pago: a plan whose paid period ran out goes back to Gratis before the shell shows it (cached).
+    enforceMpPlanCached(session.tenantId).then(() => getData().tenants.get(session.tenantId)).then((x) => x?.plan ?? null).catch(() => null),
   ]);
   const waiting = counts.needs_human;
 
@@ -62,7 +65,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <div className="flex min-h-screen flex-col md:flex-row" data-brand={brand.style ? "" : undefined} style={(brand.style ?? undefined) as React.CSSProperties | undefined}>
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:text-ink">{locale === "en" ? "Skip to content" : "Saltar al contenido"}</a>
         <Sidebar tenantName={brand.displayName} logoUrl={brand.logoUrl} onLogout={doLogout} onToggleLang={toggleLang} waiting={waiting}
-          role={session.role} tenants={session.tenants} activeTenantId={session.tenantId} onSwitchTenant={switchTenant}
+          role={session.role} plan={plan} tenants={session.tenants} activeTenantId={session.tenantId} onSwitchTenant={switchTenant}
           demoHref={supabaseMode ? "/onboarding/demo" : undefined} />
         <main id="main" className="flex-1 p-4 md:p-8"><div className="mx-auto max-w-5xl">
           {demo && <DemoBanner canDelete={session.role === "owner"} />}

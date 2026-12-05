@@ -4,7 +4,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import {
-  cancelOffer, changePlan, createOffer, deleteDemoTenant, deleteLead, liftLegalHold, reactivateTenant, setAiCap, setLeadStatus, setModelPrice, suspendTenant, type ActionResult,
+  UIA_GRANT_MAX, cancelOffer, changePlan, createOffer, deleteDemoTenant, deleteLead, grantUia, liftLegalHold, reactivateTenant, setAiCap, setLeadStatus, setModelPrice, suspendTenant, type ActionResult,
 } from "@/lib/platform/console";
 import { MODEL_RE } from "@/lib/data/rules";
 
@@ -40,6 +40,12 @@ export async function setAiCapAction(input: unknown): Promise<ActionResult> {
   const p = z.object({ tenantId: id, cap: z.number().int().min(0).max(1_000_000_000), reason: z.string().max(40) }).safeParse(input);
   if (!p.success) return bad;
   return done(await setAiCap(p.data.tenantId, p.data.cap, p.data.reason), p.data.tenantId);
+}
+
+export async function grantUiaAction(input: unknown): Promise<ActionResult> {
+  const p = z.object({ tenantId: id, units: z.number().int().min(1).max(UIA_GRANT_MAX), reason: z.string().max(40) }).safeParse(input);
+  if (!p.success) return bad;
+  return done(await grantUia(p.data.tenantId, p.data.units, p.data.reason), p.data.tenantId);
 }
 
 export async function deleteDemoAction(input: unknown): Promise<ActionResult> {

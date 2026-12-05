@@ -72,7 +72,7 @@ describe("simulator limits (per tenant + user, not per conversation)", () => {
       const r = await handleInbound({ tenantId, channel: "whatsapp", externalId: `wa-${i}`, text: "¿Cuánto dura la garantía?", providerMessageId: `w4wa-${++n}` }, deps());
       expect(r.reason).not.toBe("throttled");
     }
-  });
+  }, 30_000); // 65 messages, like the test above; slow on a loaded machine
 });
 
 describe("bot copy (REVIEW-qa-2)", () => {

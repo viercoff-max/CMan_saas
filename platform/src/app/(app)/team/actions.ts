@@ -7,9 +7,10 @@ import { z } from "zod";
 import { requireRole } from "@/lib/auth";
 import { authBackend } from "@/lib/auth/backend";
 import { AUDIT, auditEvent } from "@/lib/audit-events";
+import { teamLimitReached } from "@/lib/plans/limits";
 
 export type TeamActionResult = { ok: true } | { ok: false; error: "invalid" | "failed" | "forbidden" | "unsupported" };
-export type InviteActionResult = { ok: true; link: string } | { ok: false; error: "invalid" | "failed" | "forbidden" | "unsupported" };
+export type InviteActionResult = { ok: true; link: string } | { ok: false; error: "invalid" | "failed" | "forbidden" | "unsupported" | "plan_limit" };
 
 const RoleIn = z.enum(["admin", "agent"]);
 const Uuid = z.uuid();
@@ -24,8 +25,15 @@ export async function inviteMemberAction(input: unknown): Promise<InviteActionRe
   if (authBackend() !== "supabase") return { ok: false, error: "unsupported" };
   const p = z.object({ email: z.string().max(320), role: RoleIn }).safeParse(input);
   if (!p.success) return { ok: false, error: "invalid" };
-  const [{ createInvitation }, { appBaseUrl }] = await Promise.all([import("@/lib/auth/invitations"), import("@/lib/auth/base-url")]);
-  const r = await createInvitation({ userClient: await userClient(), baseUrl: await appBaseUrl() }, { tenantId: s.tenantId, email: p.data.email, role: p.data.role });
+  const [{ createInvitation }, { appBaseUrl }, { listPendingInvites }] = await Promise.all([
+    import("@/lib/auth/invitations"), import("@/lib/auth/base-url"), import("@/lib/auth/team"),
+  ]);
+  const client = await userClient();
+  // Plan Gratis: 2 people (members + pending invitations). A new link for an address already invited replaces it.
+  const email = p.data.email.trim().toLowerCase();
+  const pending = (await listPendingInvites(client, s.tenantId)).filter((i) => i.email.toLowerCase() !== email).length;
+  if (await teamLimitReached(s.tenantId, pending)) return { ok: false, error: "plan_limit" };
+  const r = await createInvitation({ userClient: client, baseUrl: await appBaseUrl() }, { tenantId: s.tenantId, email: p.data.email, role: p.data.role });
   if (r.ok) {
     await auditEvent(s.tenantId, s.userId, AUDIT.inviteCreated, `role=${p.data.role}`); // never the email or the link
     revalidatePath("/team");
