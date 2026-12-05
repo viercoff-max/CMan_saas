@@ -19,7 +19,7 @@ import { getData } from "@/lib/data";
 import { setMpFetchForTests } from "@/lib/billing/mercadopago";
 import type { TenantPlan } from "@/lib/data/types";
 
-const ENV_KEYS = ["BILLING_PROVIDER", "MP_ACCESS_TOKEN", "MP_WEBHOOK_SECRET", "BILLING_TEST_OPEN", "PUBLIC_URL", "PLATFORM_ADMIN_EMAILS", "STRIPE_SECRET_KEY", "STRIPE_PRO_PRICE_ID"] as const;
+const ENV_KEYS = ["BILLING_PROVIDER", "MP_ACCESS_TOKEN", "MP_WEBHOOK_SECRET", "BILLING_TEST_OPEN", "MP_LIVE", "PUBLIC_URL", "PLATFORM_ADMIN_EMAILS", "STRIPE_SECRET_KEY", "STRIPE_PRO_PRICE_ID"] as const;
 const saved: Record<string, string | undefined> = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 afterAll(() => { for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
 
@@ -113,6 +113,16 @@ describe("Plan y uso with Mercado Pago", () => {
     expect(page).not.toContain('data-testid="mp-subscribe-');
     expect(page).not.toContain('data-testid="mp-error"');
     expect(page).not.toContain("<script>");
+  });
+  it("an APP_USR- token without MP_LIVE=1 is test mode: real owners see no payment buttons; with MP_LIVE=1 they do", async () => {
+    mpOn(false);
+    process.env.MP_ACCESS_TOKEN = "APP_USR-0000-not-a-real-token";
+    const { owner } = await team("MP page app_usr");
+    expect(await render(owner)).not.toContain('data-testid="mp-subscribe-');
+    process.env.MP_LIVE = "1";
+    const live = await render(owner);
+    expect(live).toContain('data-testid="mp-subscribe-');
+    expect(live).not.toContain('data-testid="mp-test-mode"');
   });
   it("a known ?mp_error= shows its message", async () => {
     const { owner } = await team("MP page error");

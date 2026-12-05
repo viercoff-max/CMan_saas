@@ -263,7 +263,7 @@ cámbialo desde la consola si debe seguir con IA.
   2. Correr `supabase/tests/mercadopago.sql` en un proyecto o rama de prueba (`npm test` no la corre).
 - **Lo que haces tú, primero con credenciales de prueba:**
   1. En Mercado Pago Developers → «Tus integraciones»: crea una aplicación (pagos en línea, suscripciones).
-  2. En «Credenciales de prueba», copia el Access Token (`TEST-...`). Crea dos cuentas de prueba, una vendedora y una
+  2. En «Credenciales de prueba», copia el Access Token (puede empezar con `TEST-` o con `APP_USR-`). Crea dos cuentas de prueba, una vendedora y una
      compradora, para pagar sin dinero real.
   3. En «Webhooks», en modo de prueba:
      - URL: `https://www.holaconversa.com/api/webhooks/mercadopago`.
@@ -273,13 +273,13 @@ cámbialo desde la consola si debe seguir con IA.
   4. En Vercel:
      - `BILLING_PROVIDER=mercadopago`, `MP_ACCESS_TOKEN` y `MP_WEBHOOK_SECRET`.
      - Con `PUBLIC_URL=https://www.holaconversa.com`.
-     - Despliega. Con `TEST-` solo los administradores de la plataforma ven los botones, salvo con
-       `BILLING_TEST_OPEN=1`.
+     - Despliega. Sin `MP_LIVE=1` es modo de prueba: solo los administradores de la plataforma ven los botones,
+       salvo con `BILLING_TEST_OPEN=1`. El prefijo del token no decide el modo.
   5. Prueba con la compradora:
      - Contratar Básico, cambiar a Pro, cancelar y comprar un paquete.
      - Revisa la ficha del negocio en la consola.
-  6. Para producción, repite los pasos 2 a 4 con las credenciales de producción (`APP_USR-...`) y el webhook de
-     producción, y quita `BILLING_TEST_OPEN`.
+  6. Para producción, repite los pasos 2 a 4 con las credenciales de producción y el webhook de producción, agrega
+     `MP_LIVE=1` y quita `BILLING_TEST_OPEN`.
 - **A mano:**
   - **Factura (CFDI):** se emite con los datos fiscales de la consola. Mercado Pago solo manda su comprobante.
   - **Reembolso de un paquete:** se hace en el panel de Mercado Pago. Las UIA ya acreditadas no se quitan solas; si

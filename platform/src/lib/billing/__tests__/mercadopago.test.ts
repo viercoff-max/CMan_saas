@@ -25,7 +25,7 @@ import { mpConfig, mpEnabled, mpMode, setMpFetchForTests, verifyMpSignature } fr
 import { cancelMpSubscriptions, enforceMpPlan, handlePayment, isMpCheckoutUrl, startMpSubscription, startPackPurchase, syncPreapproval } from "../mp-flows";
 import { givesPlan, lapsedPlan, matchesRow, planFromSubscriptions, snapshotFromPreapproval, subscriptionRef } from "../mp-sync";
 
-const ENV_KEYS = ["BILLING_PROVIDER", "MP_ACCESS_TOKEN", "MP_WEBHOOK_SECRET", "BILLING_TEST_OPEN", "PUBLIC_URL", "PLATFORM_ADMIN_EMAILS", "BILLING_PAST_DUE_GRACE_DAYS", "STRIPE_SECRET_KEY"] as const;
+const ENV_KEYS = ["BILLING_PROVIDER", "MP_ACCESS_TOKEN", "MP_WEBHOOK_SECRET", "BILLING_TEST_OPEN", "MP_LIVE", "PUBLIC_URL", "PLATFORM_ADMIN_EMAILS", "BILLING_PAST_DUE_GRACE_DAYS", "STRIPE_SECRET_KEY"] as const;
 const saved: Record<string, string | undefined> = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 afterAll(() => { for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
 
@@ -125,7 +125,12 @@ describe("configuration", () => {
     expect(billingEnabled({ BILLING_PROVIDER: "mercadopago", STRIPE_SECRET_KEY: "sk_live_x" })).toBe(false);
     expect(billingEnabled({ STRIPE_SECRET_KEY: "sk_live_x" })).toBe(false); // Stripe is off unless chosen
     expect(mpMode({ BILLING_PROVIDER: "mercadopago", MP_ACCESS_TOKEN: "TEST-x" })).toBe("test");
-    expect(mpMode({ BILLING_PROVIDER: "mercadopago", MP_ACCESS_TOKEN: "APP_USR-x" })).toBe("live");
+    // APP_USR- is also what Mercado Pago's test credentials look like: live only with MP_LIVE=1, never with TEST-.
+    expect(mpMode({ BILLING_PROVIDER: "mercadopago", MP_ACCESS_TOKEN: "APP_USR-x" })).toBe("test");
+    expect(mpMode({ BILLING_PROVIDER: "mercadopago", MP_ACCESS_TOKEN: "APP_USR-x", MP_LIVE: "true" })).toBe("test");
+    expect(mpMode({ BILLING_PROVIDER: "mercadopago", MP_ACCESS_TOKEN: "APP_USR-x", MP_LIVE: "1" })).toBe("live");
+    expect(mpMode({ BILLING_PROVIDER: "mercadopago", MP_ACCESS_TOKEN: "TEST-x", MP_LIVE: "1" })).toBe("test");
+    expect(mpMode({ BILLING_PROVIDER: "", MP_ACCESS_TOKEN: "APP_USR-x", MP_LIVE: "1" })).toBeNull();
     expect(mpConfig({ BILLING_PROVIDER: "mercadopago", MP_ACCESS_TOKEN: "TEST-x", PUBLIC_URL: "http://a.test" }).missing).toEqual(["MP_WEBHOOK_SECRET", "PUBLIC_URL"]);
     expect(JSON.stringify(mpConfig({ BILLING_PROVIDER: "mercadopago", MP_ACCESS_TOKEN: "TEST-secretvalue" }))).not.toContain("secretvalue");
   });
@@ -250,6 +255,9 @@ describe("startMpSubscription", () => {
     const owner = await newTenant("MP test mode", { plan: "free" });
     delete process.env.BILLING_TEST_OPEN; // TEST- credentials: real owners do not see payments
     expect(await startMpSubscription(actor(owner), "basic", BASE)).toEqual({ ok: false, error: "test_mode" });
+    process.env.MP_ACCESS_TOKEN = "APP_USR-0000-not-a-real-token"; // test credentials with the APP_USR- prefix, no MP_LIVE
+    expect(await startMpSubscription(actor(owner), "basic", BASE)).toEqual({ ok: false, error: "test_mode" });
+    process.env.MP_ACCESS_TOKEN = "TEST-0000-not-a-real-token";
     mpOn({ BILLING_PROVIDER: "stripe" });
     expect(await startMpSubscription(actor(owner), "basic", BASE)).toEqual({ ok: false, error: "not_configured" });
     expect(await subsOf(owner.tenantId)).toEqual([]);

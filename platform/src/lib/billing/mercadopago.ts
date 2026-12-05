@@ -15,12 +15,17 @@ export const mpWebhookSecret = (env: Env = process.env): string => clean(env.MP_
 export function mpEnabled(env: Env = process.env): boolean {
   return billingProvider(env) === "mercadopago" && mpAccessToken(env) !== "";
 }
-/** "test" for TEST-... tokens (sandbox), "live" otherwise (APP_USR-...). null = off. Never the token itself. */
+/**
+ * "live" only with MP_LIVE=1 and a token that is not TEST-...; "test" otherwise. null = off. Never the token itself.
+ * The prefix alone cannot tell: Mercado Pago's test credentials (and a test seller's) are APP_USR-... too, so charging
+ * real money is switched on by hand (fail closed: a forgotten MP_LIVE keeps the payment screens for platform admins).
+ */
 export function mpMode(env: Env = process.env): "test" | "live" | null {
   if (!mpEnabled(env)) return null;
-  return mpAccessToken(env).startsWith("TEST-") ? "test" : "live";
+  if (mpAccessToken(env).startsWith("TEST-")) return "test";
+  return clean(env.MP_LIVE) === "1" ? "live" : "test";
 }
-/** Same rule as Stripe: with TEST credentials only platform admins see the payment screens unless BILLING_TEST_OPEN=1. */
+/** Same rule as Stripe: in test mode only platform admins see the payment screens unless BILLING_TEST_OPEN=1. */
 export const mpTestOpen = (env: Env = process.env): boolean => clean(env.BILLING_TEST_OPEN) === "1";
 /** Days an unpaid subscription keeps its plan after its due payment date (Mercado Pago retries meanwhile). Default 14. */
 export function mpGraceDays(env: Env = process.env): number {

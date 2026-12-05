@@ -1,7 +1,7 @@
 // Who may SEE and USE the payment screens. SERVER ONLY. Works for the active provider (BILLING_PROVIDER):
 //  - Billing off (no provider, or its credentials missing): nobody (the app behaves as before payments).
-//  - Live credentials: every member sees them (the actions still require the owner).
-//  - TEST credentials: only platform admins, unless STRIPE_TEST_OPEN=1 (Stripe) / BILLING_TEST_OPEN=1 (Mercado Pago),
+//  - Live mode (Stripe sk_live_; Mercado Pago MP_LIVE=1): every member sees them (the actions still require the owner).
+//  - Test mode: only platform admins, unless STRIPE_TEST_OPEN=1 (Stripe) / BILLING_TEST_OPEN=1 (Mercado Pago),
 //    so a real customer on the production site can never be offered a checkout that only accepts test cards.
 import { getData } from "../data";
 import { mpEnabled, mpMode, mpTestOpen } from "./mercadopago";
