@@ -16,6 +16,7 @@ import { publicBaseUrl } from "@/lib/billing/stripe";
 import { getData } from "@/lib/data";
 import { DataValidationError } from "@/lib/data/errors";
 import type { Session } from "@/lib/auth/session";
+import { changePlan } from "@/lib/platform/console";
 
 async function actor(s: Session): Promise<BillingActor> {
   return { tenantId: s.tenantId, userId: s.userId, email: s.email, role: s.role, locale: await getLocale() };
@@ -64,6 +65,20 @@ export async function mpBuyPackAction(): Promise<void> {
   const r = await startPackPurchase(await actor(s), publicBaseUrl());
   if (r.ok) redirect(r.url);
   redirect(`/billing?mp_error=${r.error}`);
+}
+
+// ---------------------------------------------------------------- platform admins: plan with no charge
+/**
+ * Demo and test businesses: a PLATFORM ADMIN moves the business they are signed in to to any plan, with no payment.
+ * The same rule, rate limit and audit row ("platform.tenant.plan") as "Cambiar plan" in the console: changePlan checks
+ * the platform admin again (404 for anyone else) and refuses a plan controlled by a live Stripe subscription.
+ */
+export async function adminPlanAction(form: FormData): Promise<void> {
+  const s = await requireRole("agent");
+  if ((await getData().platformAdmins.isPlatformAdmin(s.userId).catch(() => false)) !== true) redirect("/billing");
+  const r = await changePlan(s.tenantId, String(form.get("plan") ?? ""), "courtesy");
+  revalidatePath("/billing");
+  redirect(r.ok ? "/billing?plan_set=1" : "/billing?plan_set=0");
 }
 
 // ---------------------------------------------------------------- fiscal data (CFDI)

@@ -409,139 +409,281 @@ export const contactSales = {
 } satisfies Record<Locale, unknown>;
 
 // ---------------- privacy notice (DRAFT) ----------------
+// Aviso de privacidad integral under the LFPDPPP published in the DOF on 2025-03-20 (authority: Secretaría
+// Anticorrupción y Buen Gobierno, which replaced the INAI). Retention numbers come from lib/plans/limits.ts.
 export const privacy: Record<Locale, LegalDoc> = {
   es: {
     title: "Aviso de privacidad",
-    description: "Borrador del aviso de privacidad de {brand} (México, LFPDPPP).",
-    intro: "Este aviso explica qué datos personales trata {brand}, para qué, con quién se comparten y cómo ejercer tus derechos, conforme a la Ley Federal de Protección de Datos Personales en Posesión de los Particulares (LFPDPPP) y su normativa.",
+    description: "Aviso de privacidad integral de {brand} (México, LFPDPPP).",
+    intro: "Este aviso explica qué datos personales trata {brand}, para qué, con quién se comparten y cómo ejercer tus derechos, conforme a la Ley Federal de Protección de Datos Personales en Posesión de los Particulares (LFPDPPP) publicada en el Diario Oficial de la Federación el 20 de marzo de 2025 y la normativa que de ella derive.",
     sections: [
-      { h: "1. Responsable", p: ["{entity} es responsable de los datos de las cuentas de la plataforma (los negocios y sus equipos). Domicilio: {address}. Contacto de privacidad: {contact}."] },
+      { h: "1. Responsable", p: ["{entity} es responsable de los datos de las cuentas de la plataforma (los negocios y las personas de sus equipos) y de quienes nos contactan. Domicilio: {address}. Contacto de privacidad: {contact}."] },
       { h: "2. Dos tipos de datos y dos papeles", p: [
-        "Datos de cuenta: nombre, correo, contraseña (guardada solo como hash), rol y negocio de las personas que usan el panel. Aquí {brand} es el responsable.",
-        "Datos de los clientes finales de cada negocio: nombre o usuario en el canal, identificador del chat, mensajes y, si el negocio lo activa, número de pedido y correo para consultar su estado. Aquí el responsable es cada negocio y {brand} actúa como encargado: trata esos datos solo para prestar el servicio al negocio y siguiendo sus instrucciones.",
+        "Datos de cuenta: los de las personas que usan el panel de {brand} y de quienes nos escriben. Aquí {brand} es el responsable y aplica todo este aviso.",
+        "Datos de los clientes finales de cada negocio (las personas que escriben al negocio por sus canales). Aquí el responsable es cada negocio y {brand} actúa como encargado: trata esos datos solo para prestar el servicio al negocio y conforme a sus instrucciones, según el Acuerdo de tratamiento de datos. Si eres cliente de un negocio, el aviso de privacidad que te aplica es el del negocio; este aviso te explica qué hacemos nosotros por cuenta suya.",
       ] },
-      { h: "3. Finalidades", p: [
-        "Primarias (necesarias para el servicio): crear y proteger la cuenta, contestar a los clientes del negocio con su información, pasar conversaciones a una persona, mostrar la bandeja, medir el uso de IA contra el tope del plan y cumplir obligaciones legales. Si llenas el formulario de contacto con ventas, usamos tu nombre, empresa, correo, teléfono y mensaje solo para responderte y preparar una propuesta.",
-        "Secundarias: hoy no hay. Si se agregan (por ejemplo, boletines), se pedirá tu consentimiento y podrás negarte sin perder el servicio.",
+      { h: "3. Datos que tratamos", p: [
+        "De identificación y contacto: nombre, correo, teléfono (si lo das) y nombre del negocio. Si entras con Google, recibimos de Google tu nombre, tu correo y un identificador de tu cuenta; nunca tu contraseña de Google.",
+        "De la cuenta: contraseña (guardada solo como hash), rol, negocio al que perteneces, preferencias e idioma, y registros de actividad del panel sin el texto de los mensajes.",
+        "Fiscales y de pago: datos para facturar (RFC, razón social, régimen fiscal, código postal, uso del CFDI y correo) y los identificadores de tus suscripciones y pagos en Mercado Pago, con el plan, el monto y su estado. Nunca vemos ni guardamos los datos de tu tarjeta.",
+        "Del formulario de contacto con ventas: nombre, empresa, correo, teléfono, plan de interés y mensaje.",
+        "Técnicos: los que generan los servidores al usar el sitio (dirección IP, navegador, fecha y hora) en los registros de nuestros proveedores de alojamiento, y huellas no reversibles para limitar intentos de acceso.",
+        "Datos sensibles: no te pedimos datos sensibles. Los mensajes de los clientes finales pueden traerlos sin que los pidamos; los tratamos solo como encargado del negocio, con las medidas de este aviso.",
       ] },
-      { h: "4. Encargados y transferencias", p: [
-        "Para operar usamos proveedores que tratan datos por cuenta nuestra: Supabase (base de datos, autenticación y archivos), Vercel (alojamiento de la aplicación), Anthropic (modelo de IA que redacta respuestas; los mensajes se envían para generar la respuesta), Mercado Pago (cobro de las suscripciones y de los paquetes de UIA: le enviamos el correo de la persona dueña, el plan y el monto, y al pagar recibe y guarda los datos de tu tarjeta o de tu cuenta de Mercado Pago; nosotros nunca vemos ni guardamos los datos de la tarjeta), Telegram y Meta (WhatsApp, Instagram y Messenger) como canales por los que llegan y salen los mensajes, y Resend cuando un negocio conecta su correo de atención (recibe y envía esos correos con la cuenta de Resend del propio negocio). Si un negocio configura otro proveedor de IA (por ejemplo, OpenAI), los mensajes de ese negocio se envían a ese proveedor.",
-        "Algunos de estos proveedores pueden guardar datos fuera de México (por ejemplo, en Estados Unidos). La región de cada servicio y los contratos con cada proveedor están por confirmar.",
-        "No vendemos datos personales ni los usamos para publicidad.",
+      { h: "4. Finalidades", p: [
+        "Primarias (necesarias para la relación contigo): crear, proteger y administrar tu cuenta; prestar el servicio (contestar a los clientes del negocio con su información, pasar conversaciones a una persona, mostrar la bandeja y los avisos); medir el uso de UIA y aplicar los límites de tu plan; cobrar, facturar y atender aclaraciones de pago; dar soporte y avisarte de cambios del servicio, de estos documentos o de incidentes; prevenir fraude y abusos; y cumplir obligaciones legales y requerimientos de autoridad. Si llenas el formulario de ventas, usamos tus datos solo para responderte y preparar una propuesta.",
+        "Secundarias: hoy no hay. Si algún día queremos usar tus datos para otra finalidad (por ejemplo, enviarte novedades), te pediremos tu consentimiento antes y podrás negarte en cualquier momento escribiendo a {contact}, sin que eso afecte el servicio.",
       ] },
-      { h: "5. Conservación", p: [
-        "Los mensajes y conversaciones se borran automáticamente después de 90 días (valor por defecto, configurable con un mínimo de 30). Las conversaciones escaladas por seguridad o motivos legales se conservan, pero el texto de sus mensajes se enmascara después de 365 días.",
+      { h: "5. Encargados (proveedores) y transferencias", p: [
+        "Para operar usamos proveedores que tratan datos por cuenta nuestra y bajo contrato: Supabase (base de datos, autenticación y archivos), Vercel (alojamiento de la aplicación), Anthropic (modelo de IA que redacta respuestas; le enviamos los mensajes necesarios para generar cada respuesta y, conforme a sus condiciones comerciales vigentes, no los usa para entrenar sus modelos), Google (inicio de sesión con Google, si lo eliges), Mercado Pago (cobro de las suscripciones y de los paquetes de UIA: le enviamos el correo de la persona dueña, el plan y el monto, y al pagar recibe y guarda los datos de tu tarjeta o de tu cuenta de Mercado Pago; nosotros nunca vemos ni guardamos los datos de la tarjeta), Telegram y Meta (WhatsApp, Instagram y Messenger) como canales por los que llegan y salen los mensajes, Shopify cuando un negocio conecta su tienda para consultar pedidos (solo lectura), y Resend cuando un negocio conecta su correo de atención (con la cuenta de Resend del propio negocio). Si un negocio configura otro proveedor de IA, los mensajes de ese negocio se envían a ese proveedor.",
+        "Algunos de estos proveedores guardan o procesan datos fuera de México, principalmente en Estados Unidos. Les exigimos medidas de seguridad y confidencialidad equivalentes a las de este aviso.",
+        "Transferencias: no vendemos, rentamos ni compartimos tus datos para publicidad. Solo los transferimos sin tu consentimiento en los casos que la LFPDPPP permite, por ejemplo cuando lo ordena una autoridad competente, cuando es necesario para reconocer, ejercer o defender un derecho en un proceso, o a sociedades del mismo grupo o a quien adquiera el negocio de {brand}, que deberán respetar este aviso.",
+      ] },
+      { h: "6. Conservación", p: [
+        "Conversaciones y mensajes de los clientes finales: se borran automáticamente según el plan del negocio: Gratis 30 días, Básico 90 días, Pro 180 días y Negocio 365 días desde el último mensaje. Las conversaciones escaladas por seguridad o motivos legales se conservan mientras sea necesario, pero el texto de sus mensajes se enmascara después de 365 días.",
         "Los avisos de traspaso a una persona se borran a los 30 días. Los registros de seguridad (intentos de inicio de sesión, límites) se borran a las 24 horas. Los correos de los clientes se guardan enmascarados en los mensajes.",
         "Los datos de cuenta se conservan mientras la cuenta exista y se eliminan cuando el negocio cierra su cuenta, salvo lo que la ley obligue a guardar.",
         "Las solicitudes del formulario de contacto con ventas se borran automáticamente a los 12 meses, o antes si lo pides.",
-        "Datos fiscales para facturar (RFC, razón social, régimen fiscal, código postal, uso del CFDI y correo): son opcionales, los capturas tú en «Plan y uso» y los usamos solo para emitir tus facturas. Puedes borrarlos cuando quieras y se borran con tu negocio; la ley puede obligarnos a conservar las facturas ya emitidas y su información fiscal por el plazo legal. Guardamos los identificadores de tus suscripciones y pagos de Mercado Pago, con el plan, el monto y su estado (sin datos de la tarjeta), mientras exista tu negocio.",
+        "Datos fiscales para facturar: son opcionales, los capturas tú en «Plan y uso» y los usamos solo para emitir tus facturas. Puedes borrarlos cuando quieras y se borran con tu negocio; las disposiciones fiscales nos obligan a conservar las facturas ya emitidas y su información por el plazo legal (en general, cinco años). Guardamos los identificadores de tus suscripciones y pagos de Mercado Pago, con el plan, el monto y su estado (sin datos de la tarjeta), mientras exista tu negocio y después por el plazo que exijan las leyes fiscales.",
       ] },
-      { h: "6. Tus derechos (ARCO) y revocación", p: [
-        "Puedes pedir acceso, rectificación, cancelación u oposición al tratamiento de tus datos, revocar tu consentimiento o limitar su uso escribiendo a {contact}, con tu nombre, un medio para responderte y qué pides. Si eres cliente de un negocio, también puedes pedírselo directamente al negocio. Responderemos en los plazos que marca la ley.",
-        "Para borrar los datos de una conversación, consulta la página «Eliminar mis datos».",
+      { h: "7. Tus derechos ARCO, revocación y limitación", p: [
+        "Tienes derecho a acceder a tus datos, rectificarlos, cancelarlos u oponerte a su tratamiento (derechos ARCO), a revocar tu consentimiento y a limitar el uso o divulgación de tus datos. Para hacerlo, escribe a {contact} con: tu nombre y un correo para responderte; un documento que acredite tu identidad o, si actúas por otra persona, la de tu representante y el documento que lo faculte; una descripción clara de los datos y del derecho que quieres ejercer; y cualquier dato que nos ayude a localizarlos.",
+        "Te responderemos en un plazo máximo de 20 días hábiles y, si tu solicitud procede, la haremos efectiva dentro de los 15 días hábiles siguientes, salvo los plazos distintos que fije la ley. La respuesta es gratuita; solo podrían cobrarse los costos de envío o de reproducción que la ley permite.",
+        "Si eres cliente final de un negocio, dirige tu solicitud al negocio, que es el responsable; si nos escribes a nosotros, la canalizaremos al negocio y le ayudaremos a atenderla. Para borrar los datos de una conversación, consulta la página «Eliminar mis datos».",
+        "Si consideras que tu derecho a la protección de datos fue vulnerado, puedes acudir ante la Secretaría Anticorrupción y Buen Gobierno, autoridad encargada de vigilar el cumplimiento de la LFPDPPP.",
       ] },
-      { h: "7. Cookies", p: [
-        "Solo usamos cookies necesarias: la sesión iniciada, el negocio activo, el idioma y una cookie temporal para volver a la página correcta después de iniciar sesión. No usamos cookies de publicidad ni de analítica. Si eso cambia, se pedirá tu consentimiento antes.",
+      { h: "8. Cookies y tecnologías similares", p: [
+        "Solo usamos cookies necesarias para que el sitio funcione: la sesión iniciada, el negocio activo, el idioma y una cookie temporal para volver a la página correcta después de iniciar sesión. No usamos cookies de publicidad ni de analítica ni web beacons. Si eso cambia, te lo diremos y pediremos tu consentimiento antes. Puedes borrar las cookies desde tu navegador; sin ellas no podrás iniciar sesión.",
       ] },
-      { h: "8. Seguridad", p: [
-        "Las credenciales de las integraciones se guardan cifradas, las contraseñas solo como hash, el acceso está separado por negocio y los registros no guardan el texto de los mensajes ni datos de contacto.",
+      { h: "9. Seguridad", p: [
+        "Aplicamos medidas administrativas, técnicas y físicas para proteger tus datos: las credenciales de las integraciones se guardan cifradas, las contraseñas solo como hash, el acceso está separado por negocio y por rol, las conexiones van cifradas y los registros no guardan el texto de los mensajes ni datos de contacto. Si ocurre una vulneración de seguridad que afecte de forma significativa tus derechos, te avisaremos sin demora para que puedas tomar medidas.",
       ] },
-      { h: "9. Cambios a este aviso", p: ["Publicaremos cualquier cambio en esta página con su fecha. Versión: borrador sin fecha de vigencia."] },
+      { h: "10. Menores de edad", p: ["El servicio es para negocios y personas mayores de 18 años. No recabamos a sabiendas datos de menores en las cuentas de la plataforma."] },
+      { h: "11. Cambios a este aviso", p: ["Publicaremos cualquier cambio en esta página con su fecha y, si el cambio es importante, te avisaremos por correo o en el panel. Versión: borrador sin fecha de vigencia."] },
     ],
   },
   en: {
     title: "Privacy notice",
-    description: "Draft privacy notice for {brand} (Mexico, LFPDPPP).",
-    intro: "This notice explains which personal data {brand} processes, why, who it is shared with and how to exercise your rights, under Mexico's Federal Law on the Protection of Personal Data Held by Private Parties (LFPDPPP) and its regulations.",
+    description: "Comprehensive privacy notice for {brand} (Mexico, LFPDPPP).",
+    intro: "This notice explains which personal data {brand} processes, why, who it is shared with and how to exercise your rights, under Mexico's Federal Law on the Protection of Personal Data Held by Private Parties (LFPDPPP) published in the Official Gazette on 20 March 2025 and the rules issued under it. The Spanish version prevails.",
     sections: [
-      { h: "1. Controller", p: ["{entity} is the controller of the platform's account data (businesses and their teams). Address: {address}. Privacy contact: {contact}."] },
+      { h: "1. Controller", p: ["{entity} is the controller of the platform's account data (businesses and the people on their teams) and of people who contact us. Address: {address}. Privacy contact: {contact}."] },
       { h: "2. Two kinds of data and two roles", p: [
-        "Account data: name, e-mail, password (stored only as a hash), role and business of the people who use the panel. Here {brand} is the controller.",
-        "Data of each business's end customers: name or username on the channel, chat identifier, messages and, if the business enables it, an order number and e-mail to look up its status. Here each business is the controller and {brand} acts as processor: it handles that data only to provide the service to the business and following its instructions.",
+        "Account data: that of the people who use the {brand} panel and of people who write to us. Here {brand} is the controller and this whole notice applies.",
+        "Data of each business's end customers (people who write to the business on its channels). Here each business is the controller and {brand} acts as processor: it handles that data only to provide the service to the business and following its instructions, under the Data processing agreement. If you are a customer of a business, the privacy notice that applies to you is the business's; this notice explains what we do on its behalf.",
       ] },
-      { h: "3. Purposes", p: [
-        "Primary (needed for the service): create and protect the account, answer the business's customers with its information, hand conversations to a person, show the inbox, measure AI usage against the plan cap and meet legal obligations. If you fill in the contact-sales form, we use your name, company, e-mail, phone and message only to answer you and prepare a proposal.",
-        "Secondary: none today. If any are added (for example, newsletters), we will ask for your consent and you can refuse without losing the service.",
+      { h: "3. Data we process", p: [
+        "Identification and contact: name, e-mail, phone (if you give it) and business name. If you sign in with Google, Google sends us your name, e-mail and an account identifier; never your Google password.",
+        "Account: password (stored only as a hash), role, the business you belong to, preferences and language, and panel activity logs without message text.",
+        "Tax and payment: invoicing details (RFC, legal name, tax regime, postal code, CFDI use and e-mail) and the identifiers of your Mercado Pago subscriptions and payments, with the plan, amount and status. We never see or store your card details.",
+        "Contact-sales form: name, company, e-mail, phone, plan of interest and message.",
+        "Technical: what servers generate when you use the site (IP address, browser, date and time) in our hosting providers' logs, and non-reversible fingerprints to limit sign-in attempts.",
+        "Sensitive data: we do not ask for sensitive data. End customers' messages may contain it without us asking; we handle it only as the business's processor, with the measures in this notice.",
       ] },
-      { h: "4. Processors and transfers", p: [
-        "To operate we use providers that process data on our behalf: Supabase (database, authentication and files), Vercel (application hosting), Anthropic (AI model that drafts replies; messages are sent to generate the reply), Mercado Pago (billing of subscriptions and AI unit packs: we send it the owner's e-mail, the plan and the amount, and when you pay it receives and stores your card or Mercado Pago account details; we never see or store the card details), Telegram and Meta (WhatsApp, Instagram and Messenger) as the channels messages arrive and leave through, and Resend when a business connects its support e-mail (it receives and sends those e-mails with the business's own Resend account). If a business configures another AI provider (for example, OpenAI), that business's messages are sent to that provider.",
-        "Some of these providers may store data outside Mexico (for example, in the United States). Each service's region and the contracts with each provider are still to be confirmed.",
-        "We do not sell personal data or use it for advertising.",
+      { h: "4. Purposes", p: [
+        "Primary (needed for our relationship with you): create, protect and manage your account; provide the service (answer the business's customers with its information, hand conversations to a person, show the inbox and notices); measure AI unit usage and apply your plan's limits; charge, invoice and handle payment queries; give support and tell you about changes to the service, these documents or incidents; prevent fraud and abuse; and meet legal obligations and authority requests. If you fill in the sales form, we use your data only to answer you and prepare a proposal.",
+        "Secondary: none today. If we ever want to use your data for another purpose (for example, sending you news), we will ask for your consent first and you can refuse at any time by writing to {contact}, without affecting the service.",
       ] },
-      { h: "5. Retention", p: [
-        "Messages and conversations are deleted automatically after 90 days (default, configurable with a minimum of 30). Conversations escalated for safety or legal reasons are kept, but their message text is masked after 365 days.",
+      { h: "5. Processors (providers) and transfers", p: [
+        "To operate we use providers that process data on our behalf and under contract: Supabase (database, authentication and files), Vercel (application hosting), Anthropic (AI model that drafts replies; we send it the messages needed to generate each reply and, under its current commercial terms, it does not use them to train its models), Google (Sign in with Google, if you choose it), Mercado Pago (billing of subscriptions and AI unit packs: we send it the owner's e-mail, the plan and the amount, and when you pay it receives and stores your card or Mercado Pago account details; we never see or store the card details), Telegram and Meta (WhatsApp, Instagram and Messenger) as the channels messages arrive and leave through, Shopify when a business connects its store to look up orders (read-only), and Resend when a business connects its support e-mail (with the business's own Resend account). If a business configures another AI provider, that business's messages are sent to that provider.",
+        "Some of these providers store or process data outside Mexico, mainly in the United States. We require security and confidentiality measures equivalent to this notice.",
+        "Transfers: we do not sell, rent or share your data for advertising. We only transfer it without your consent where the LFPDPPP allows it, for example when a competent authority orders it, when needed to establish, exercise or defend a right in a proceeding, or to companies of the same group or to whoever acquires the {brand} business, who must respect this notice.",
+      ] },
+      { h: "6. Retention", p: [
+        "End customers' conversations and messages are deleted automatically according to the business's plan: Free 30 days, Basic 90 days, Pro 180 days and Business 365 days after the last message. Conversations escalated for safety or legal reasons are kept while needed, but their message text is masked after 365 days.",
         "Handoff notices are deleted after 30 days. Security records (sign-in attempts, limits) are deleted after 24 hours. Customer e-mails are stored masked in messages.",
         "Account data is kept while the account exists and deleted when the business closes its account, except what the law requires us to keep.",
         "Requests sent through the contact-sales form are deleted automatically after 12 months, or sooner if you ask.",
-        "Tax details for invoicing (RFC, legal name, tax regime, postal code, CFDI use and e-mail): optional, entered by you in \"Plan and usage\" and used only to issue your invoices. You can delete them at any time and they are deleted with your business; the law may require us to keep issued invoices and their tax information for the legal period. We keep the identifiers of your Mercado Pago subscriptions and payments, with the plan, amount and status (no card details), while your business exists.",
+        "Tax details for invoicing: optional, entered by you in \"Plan and usage\" and used only to issue your invoices. You can delete them at any time and they are deleted with your business; tax rules require us to keep issued invoices and their information for the legal period (generally five years). We keep the identifiers of your Mercado Pago subscriptions and payments, with the plan, amount and status (no card details), while your business exists and afterwards for the period tax laws require.",
       ] },
-      { h: "6. Your rights (ARCO) and withdrawal", p: [
-        "You can ask for access, rectification, cancellation or objection to the processing of your data, withdraw your consent or limit its use by writing to {contact} with your name, a way to reply to you and what you are asking for. If you are a customer of a business, you can also ask the business directly. We will reply within the legal deadlines.",
-        "To delete the data of a conversation, see the “Delete my data” page.",
+      { h: "7. Your ARCO rights, withdrawal and limitation", p: [
+        "You have the right to access, rectify and cancel your data or object to its processing (ARCO rights), to withdraw your consent and to limit the use or disclosure of your data. To do so, write to {contact} with: your name and an e-mail to reply to; a document proving your identity or, if you act for someone else, your representative's and the document authorising them; a clear description of the data and the right you want to exercise; and anything that helps us find it.",
+        "We will reply within 20 business days at most and, if your request is granted, carry it out within the following 15 business days, unless the law sets different deadlines. It is free; only the shipping or copying costs the law allows could be charged.",
+        "If you are a business's end customer, address your request to the business, which is the controller; if you write to us, we will pass it to the business and help it respond. To delete the data of a conversation, see the “Delete my data” page.",
+        "If you believe your data protection rights were violated, you can go to the Secretaría Anticorrupción y Buen Gobierno, the authority that oversees the LFPDPPP.",
       ] },
-      { h: "7. Cookies", p: [
-        "We only use necessary cookies: the signed-in session, the active business, the language and a temporary cookie to return to the right page after signing in. We do not use advertising or analytics cookies. If that changes, we will ask for your consent first.",
+      { h: "8. Cookies and similar technologies", p: [
+        "We only use cookies needed for the site to work: the signed-in session, the active business, the language and a temporary cookie to return to the right page after signing in. We do not use advertising or analytics cookies or web beacons. If that changes, we will tell you and ask for your consent first. You can delete cookies in your browser; without them you cannot sign in.",
       ] },
-      { h: "8. Security", p: [
-        "Integration credentials are stored encrypted, passwords only as a hash, access is separated per business and logs do not store message text or contact details.",
+      { h: "9. Security", p: [
+        "We apply administrative, technical and physical measures to protect your data: integration credentials are stored encrypted, passwords only as a hash, access is separated per business and per role, connections are encrypted and logs do not store message text or contact details. If a security breach significantly affects your rights, we will tell you without delay so you can take action.",
       ] },
-      { h: "9. Changes to this notice", p: ["We will publish any change on this page with its date. Version: draft with no effective date."] },
+      { h: "10. Minors", p: ["The service is for businesses and people over 18. We do not knowingly collect minors' data in platform accounts."] },
+      { h: "11. Changes to this notice", p: ["We will publish any change on this page with its date and, if the change is important, tell you by e-mail or in the panel. Version: draft with no effective date."] },
     ],
   },
 };
 
 // ---------------- terms (DRAFT) ----------------
+// B2B terms under Mexican law (Código de Comercio on electronic contracting, Código Civil Federal). Liability limits
+// never cover fraud (dolo) or gross negligence, which Mexican law does not allow to waive.
 export const terms: Record<Locale, LegalDoc> = {
   es: {
     title: "Términos y condiciones",
-    description: "Borrador de los términos de uso de {brand}.",
-    intro: "Estos términos regulan el uso de {brand} por los negocios que crean una cuenta y por sus equipos. Al crear una cuenta los aceptas.",
+    description: "Términos y condiciones de uso de {brand}.",
+    intro: "Estos términos son un contrato entre {entity} («{brand}», «nosotros») y el negocio que crea una cuenta («el Cliente»), y regulan el uso de {brand} por el Cliente y por las personas de su equipo. Al crear una cuenta, marcar la casilla de aceptación o usar el servicio, quien lo hace declara tener facultades para obligar al Cliente y el Cliente acepta estos términos, el Aviso de privacidad y el Acuerdo de tratamiento de datos, que forman parte de ellos. El consentimiento por medios electrónicos tiene plena validez conforme al Código de Comercio y al Código Civil Federal.",
     sections: [
-      { h: "1. El servicio", p: ["{brand}, operado por {entity}, es un asistente que contesta a los clientes de un negocio en canales de mensajería y por correo (hoy Telegram, WhatsApp, Instagram, Messenger y correo; TikTok más adelante) usando la información que el negocio le da, y un panel para que el equipo atienda las conversaciones."] },
-      { h: "2. Cuentas", p: ["Debes dar datos verdaderos, cuidar tu contraseña y avisarnos de cualquier acceso no autorizado. El dueño del negocio decide quién entra a su equipo y con qué rol."] },
-      { h: "3. Responsabilidades del negocio", p: [
-        "Eres responsable de la información que cargas, de lo que tu equipo responde y de cumplir las leyes que te aplican (protección de datos, consumidor, publicidad) frente a tus clientes, incluido darles tu propio aviso de privacidad.",
-        "También debes cumplir las políticas de cada canal (por ejemplo, las de Telegram y Meta).",
+      { h: "1. El servicio", p: [
+        "{brand} es un servicio en línea que contesta a los clientes del Cliente en canales de mensajería y por correo (hoy Telegram, WhatsApp, Instagram, Messenger y correo; TikTok más adelante) con la información que el Cliente le da, y un panel para que su equipo atienda las conversaciones.",
+        "El servicio está dirigido a negocios y profesionistas para su actividad comercial. Si la ley te considera consumidor, conservas los derechos irrenunciables que te da la Ley Federal de Protección al Consumidor.",
       ] },
-      { h: "4. Uso aceptable", p: ["No se permite usar el servicio para spam, fraude, contenido ilegal, suplantar a otros, ni para intentar acceder a datos de otros negocios o alterar la plataforma."] },
-      { h: "5. Límites de la IA", p: ["El asistente puede equivocarse. Está diseñado para contestar solo con tu información y pasar a una persona cuando no sabe o cuando el tema es delicado, pero debes revisar su configuración y atender las conversaciones que se te pasan."] },
-      { h: "6. Planes y precios", p: ["El plan Gratis no tiene costo y contesta con el menú de opciones que armas, sin IA. Los planes Básico, Pro y Negocio tienen un precio mensual fijo que se muestra antes de pagar, más IVA. Cada plan de pago incluye un número de unidades de IA (UIA) al mes; 1 UIA es 1 respuesta del asistente. Si se acaban, las conversaciones pasan a tu equipo hasta que compres un paquete de UIA (pago único, no vence) o empiece el mes siguiente."] },
-      { h: "7. Suscripción y pagos (borrador para revisión legal)", p: [
+      { h: "2. Cuentas", p: ["Debes ser mayor de 18 años, dar datos verdaderos, cuidar tus contraseñas y avisarnos de inmediato de cualquier acceso no autorizado. El Cliente responde por lo que se haga con las cuentas de su equipo; su dueño decide quién entra y con qué rol."] },
+      { h: "3. Responsabilidades del Cliente", p: [
+        "El Cliente es el único responsable de la información que carga, de las respuestas que configura y que su equipo envía, de la licitud de su negocio y de cumplir las leyes que le aplican frente a sus clientes (protección de datos, consumidor, publicidad, comercio electrónico), incluido darles su propio aviso de privacidad y contar con la base legal para que tratemos sus datos por su cuenta.",
+        "El Cliente debe cumplir las políticas de cada canal y servicio que conecte (por ejemplo, las de Meta, WhatsApp Business, Telegram, Shopify y Mercado Pago). Una suspensión o restricción impuesta por esos terceros no es responsabilidad de {brand}.",
+        "El Cliente no debe configurar el asistente para pedir datos sensibles, datos de tarjetas, contraseñas ni datos de menores de edad.",
+      ] },
+      { h: "4. Uso aceptable", p: ["No se permite usar el servicio para spam o mensajes no solicitados, fraude, contenido ilegal, engañoso u ofensivo, suplantar a otros, infringir derechos de terceros, ni para intentar acceder a datos de otros negocios, probar vulnerabilidades sin autorización, sobrecargar o alterar la plataforma, o revender el servicio sin un acuerdo por escrito."] },
+      { h: "5. Límites de la IA", p: ["El asistente usa inteligencia artificial y puede equivocarse u omitir información. Está diseñado para contestar solo con la información del Cliente y pasar a una persona cuando no sabe o el tema es delicado, pero no sustituye la revisión humana ni da asesoría profesional (legal, médica, financiera u otra). El Cliente debe revisar su configuración, supervisar las respuestas y atender las conversaciones que se le pasan. Las respuestas del asistente se envían en nombre del Cliente."] },
+      { h: "6. Planes y precios", p: [
+        "El plan Gratis no tiene costo y contesta con el menú de opciones que armas, sin IA; incluye 1 canal, 2 personas en el equipo, hasta 500 conversaciones al mes y conserva las conversaciones 30 días. Al llegar a un límite, el servicio te lo indica y las conversaciones nuevas pasan a tu equipo.",
+        "Los planes Básico, Pro y Negocio tienen un precio mensual fijo que se muestra antes de pagar, más IVA. Cada plan de pago incluye un número de unidades de IA (UIA) al mes; 1 UIA es 1 respuesta del asistente. Si se acaban, las conversaciones pasan a tu equipo hasta que compres un paquete de UIA (pago único, no vence) o empiece el mes siguiente. Las UIA del mes no usadas no se acumulan. Lo que incluye cada plan se describe en la página de precios.",
+      ] },
+      { h: "7. Suscripción y pagos", p: [
         "Los planes de pago son suscripciones mensuales que se renuevan automáticamente cada mes en pesos mexicanos (MXN) hasta que las canceles. El cobro incluye el IVA, y el monto total se muestra antes de pagar. Los pagos los procesa Mercado Pago, que recibe y guarda los datos de tu tarjeta o de tu cuenta: nosotros no los vemos ni los guardamos.",
-        "Cuando haya una suscripción, puedes cancelar en cualquier momento desde «Plan y uso», en «Cancelar suscripción». La cancelación aplica al final del periodo ya pagado y conservas el plan hasta entonces. No hay reembolsos parciales por el periodo no usado, salvo lo que la ley exija.",
-        "Si cambiamos el precio de tu plan, te avisaremos con al menos 30 días de anticipación y podrás cancelar antes de que aplique. Si un pago falla, Mercado Pago lo reintentará; si no se logra cobrar, tu negocio pasa al plan Gratis y no borramos tus datos.",
-        "Si necesitas factura (CFDI), captura tus datos fiscales en «Plan y uso»; la emitimos a solicitud con esos datos. Mercado Pago también te envía un comprobante por correo en cada pago.",
+        "Cuando haya una suscripción, puedes cancelar en cualquier momento desde «Plan y uso», en «Cancelar suscripción». La cancelación aplica al final del periodo ya pagado y conservas el plan hasta entonces. Los pagos de periodos y paquetes ya cubiertos no son reembolsables, salvo error de cobro imputable a nosotros o lo que la ley exija.",
+        "Si cambiamos el precio de tu plan, te avisaremos con al menos 30 días de anticipación y podrás cancelar antes de que aplique. Si un pago falla, Mercado Pago lo reintentará; si no se logra cobrar dentro del periodo de gracia, tu negocio pasa al plan Gratis y no borramos tus datos (salvo lo que su plazo de conservación indique).",
+        "Si necesitas factura (CFDI), captura tus datos fiscales en «Plan y uso»; la emitimos a solicitud con esos datos dentro del plazo que marcan las disposiciones fiscales. Mercado Pago también te envía un comprobante por correo en cada pago. El Cliente es responsable de que sus datos fiscales sean correctos.",
       ] },
-      { h: "8. Disponibilidad", p: ["El servicio está en una etapa temprana y puede tener interrupciones o cambios. Por ahora no ofrecemos un nivel de servicio garantizado."] },
-      { h: "9. Datos y fin del servicio", p: ["Tratamos los datos según el aviso de privacidad. Si cierras tu cuenta, eliminaremos los datos de tu negocio en un plazo razonable, salvo lo que la ley obligue a conservar."] },
-      { h: "10. Responsabilidad", p: ["Los límites de responsabilidad, la ley aplicable y los tribunales competentes están por definir con asesoría legal."] },
-      { h: "11. Cambios", p: ["Avisaremos los cambios importantes con anticipación. Versión: borrador sin fecha de vigencia. Contacto: {contact}."] },
+      { h: "8. Propiedad intelectual", p: [
+        "{brand}, su software, diseño, marcas y documentación son de {entity} o de sus licenciantes. Te damos una licencia limitada, no exclusiva, intransferible y revocable para usar el servicio mientras estos términos estén vigentes. No puedes copiar, modificar, descompilar ni crear obras derivadas del servicio.",
+        "La información, documentos y conversaciones del Cliente son suyos. El Cliente nos da permiso para guardarlos, procesarlos y mostrarlos solo en la medida necesaria para prestar, proteger y mejorar el servicio. Podemos usar datos agregados y anónimos de uso (que no identifican al Cliente ni a ninguna persona) para operar y mejorar {brand}. Si nos das sugerencias, podemos usarlas sin obligación alguna.",
+      ] },
+      { h: "9. Confidencialidad", p: ["Cada parte guardará en confidencialidad la información no pública de la otra que conozca con motivo del servicio y la usará solo para cumplir estos términos, salvo que sea pública, ya la conociera, la reciba legítimamente de un tercero o deba revelarla por orden de autoridad (avisando a la otra parte cuando la ley lo permita)."] },
+      { h: "10. Disponibilidad y cambios del servicio", p: ["El servicio está en una etapa temprana. Hacemos esfuerzos razonables para que esté disponible, pero puede tener interrupciones por mantenimiento, fallas de terceros (canales, IA, alojamiento, pagos) o causas fuera de nuestro control, y no ofrecemos un nivel de servicio garantizado. Podemos mejorar, cambiar o retirar funciones; si retiramos una función esencial de un plan de pago, te avisaremos con anticipación razonable."] },
+      { h: "11. Suspensión y terminación", p: [
+        "El Cliente puede cerrar su cuenta en cualquier momento. Podemos suspender o terminar el servicio, total o parcialmente, si el Cliente incumple estos términos o el uso aceptable, si no paga, si lo exige una autoridad o un proveedor del canal, o si su uso pone en riesgo la seguridad de la plataforma o de terceros. Salvo urgencia o mandato legal, avisaremos antes y daremos oportunidad de corregir.",
+        "Al terminar, el Cliente puede pedir una copia de sus conversaciones durante los 30 días siguientes; después eliminaremos los datos de su negocio, salvo lo que la ley obligue a conservar y las conversaciones en resguardo legal.",
+      ] },
+      { h: "12. Garantías", p: ["El servicio se presta «tal cual» y «según disponibilidad». En la medida que la ley lo permita, no garantizamos que funcione sin errores o interrupciones, que las respuestas de la IA sean exactas o completas, ni que cumpla un fin particular del Cliente."] },
+      { h: "13. Responsabilidad", p: [
+        "En la medida que la ley lo permita, {entity} no responde por daños indirectos, lucro cesante, pérdida de ventas, de clientes o de datos, ni por hechos de terceros (canales, proveedores de IA, alojamiento o pagos), por lo que el Cliente o su equipo configuren o envíen, ni por caso fortuito o fuerza mayor.",
+        "La responsabilidad total de {entity} por cualquier reclamación relacionada con el servicio se limita al monto que el Cliente haya pagado por el servicio en los 12 meses anteriores al hecho que la origine (o a $1,000 MXN si el Cliente está en el plan Gratis). Estos límites no aplican en caso de dolo o culpa grave, ni cuando la ley prohíba limitar la responsabilidad.",
+      ] },
+      { h: "14. Indemnización", p: ["El Cliente sacará en paz y a salvo a {entity}, sus socios y empleados de cualquier reclamación, multa o gasto razonable (incluidos honorarios de abogados) que derive de la información o el contenido del Cliente, del incumplimiento de estos términos, de las políticas de los canales o de las leyes que le aplican frente a sus clientes, o de no contar con la base legal para el tratamiento de los datos de sus clientes."] },
+      { h: "15. Servicios de terceros", p: ["El servicio se conecta con servicios de terceros (Meta, Telegram, Shopify, Mercado Pago, Google, proveedores de IA y de alojamiento) que tienen sus propios términos y pueden cambiar o dejar de funcionar. Su uso queda sujeto a esos términos; {brand} no es responsable de ellos."] },
+      { h: "16. Cambios a estos términos", p: ["Podemos actualizar estos términos. Publicaremos la nueva versión con su fecha y avisaremos los cambios importantes por correo o en el panel con al menos 15 días de anticipación (30 días si cambian precios). Si no estás de acuerdo, puedes cancelar antes de que apliquen; si sigues usando el servicio después, se entiende que los aceptas."] },
+      { h: "17. Ley aplicable y jurisdicción", p: ["Estos términos se rigen por las leyes federales de los Estados Unidos Mexicanos. Para cualquier controversia, las partes se someten a los tribunales competentes del domicilio de {entity} ({address}) y renuncian a cualquier otro fuero que pudiera corresponderles, sin perjuicio de los derechos irrenunciables de los consumidores ante la Procuraduría Federal del Consumidor."] },
+      { h: "18. Disposiciones generales", p: ["Si alguna cláusula resulta inválida, las demás siguen vigentes. Que no ejerzamos un derecho no implica renuncia a él. El Cliente no puede ceder estos términos sin nuestro consentimiento; nosotros podemos cederlos a una sociedad del mismo grupo o a quien adquiera el negocio de {brand}. Los avisos se envían al correo de la cuenta del dueño del negocio y a {contact}. Versión: borrador sin fecha de vigencia."] },
     ],
   },
   en: {
     title: "Terms and conditions",
-    description: "Draft terms of use for {brand}.",
-    intro: "These terms govern the use of {brand} by the businesses that create an account and by their teams. By creating an account you accept them.",
+    description: "Terms and conditions of use of {brand}.",
+    intro: "These terms are a contract between {entity} (“{brand}”, “we”) and the business that creates an account (“the Customer”), and govern the use of {brand} by the Customer and the people on its team. By creating an account, ticking the acceptance box or using the service, the person doing so states they are authorised to bind the Customer, and the Customer accepts these terms, the Privacy notice and the Data processing agreement, which form part of them. Consent given electronically is fully valid under Mexico's Commercial Code and Federal Civil Code. The Spanish version prevails.",
     sections: [
-      { h: "1. The service", p: ["{brand}, operated by {entity}, is an assistant that answers a business's customers on messaging channels and by e-mail (Telegram, WhatsApp, Instagram, Messenger and e-mail today; TikTok later) using the information the business gives it, plus a panel for the team to handle conversations."] },
-      { h: "2. Accounts", p: ["You must give true information, keep your password safe and tell us about any unauthorised access. The business owner decides who joins the team and with which role."] },
-      { h: "3. The business's responsibilities", p: [
-        "You are responsible for the information you upload, for what your team replies and for complying with the laws that apply to you (data protection, consumer, advertising) towards your customers, including giving them your own privacy notice.",
-        "You must also follow each channel's policies (for example, Telegram's and Meta's).",
+      { h: "1. The service", p: [
+        "{brand} is an online service that answers the Customer's customers on messaging channels and by e-mail (Telegram, WhatsApp, Instagram, Messenger and e-mail today; TikTok later) using the information the Customer gives it, plus a panel for its team to handle conversations.",
+        "The service is meant for businesses and professionals for their commercial activity. If the law treats you as a consumer, you keep the non-waivable rights given by Mexico's Federal Consumer Protection Law.",
       ] },
-      { h: "4. Acceptable use", p: ["You may not use the service for spam, fraud, illegal content, impersonation, or to try to access other businesses' data or tamper with the platform."] },
-      { h: "5. AI limits", p: ["The assistant can be wrong. It is designed to answer only from your information and to hand over to a person when it does not know or the topic is sensitive, but you must review its setup and handle the conversations handed to you."] },
-      { h: "6. Plans and prices", p: ["The Free plan costs nothing and answers with the options menu you build, without AI. The Basic, Pro and Business plans have a fixed monthly price shown before you pay, plus VAT. Each paid plan includes a number of AI units (UIA) per month; 1 unit is 1 answer from the assistant. If they run out, conversations go to your team until you buy a unit pack (one-time payment, never expires) or the next month starts."] },
-      { h: "7. Subscription and payments (draft for legal review)", p: [
+      { h: "2. Accounts", p: ["You must be over 18, give true information, keep your passwords safe and tell us at once about any unauthorised access. The Customer is responsible for what is done with its team's accounts; its owner decides who joins and with which role."] },
+      { h: "3. The Customer's responsibilities", p: [
+        "The Customer is solely responsible for the information it uploads, the replies it configures and its team sends, the lawfulness of its business and complying with the laws that apply to it towards its customers (data protection, consumer, advertising, e-commerce), including giving them its own privacy notice and having the legal basis for us to process their data on its behalf.",
+        "The Customer must follow the policies of each channel and service it connects (for example, Meta's, WhatsApp Business's, Telegram's, Shopify's and Mercado Pago's). A suspension or restriction imposed by those third parties is not {brand}'s responsibility.",
+        "The Customer must not configure the assistant to ask for sensitive data, card details, passwords or minors' data.",
+      ] },
+      { h: "4. Acceptable use", p: ["You may not use the service for spam or unsolicited messages, fraud, illegal, misleading or offensive content, impersonation, infringing others' rights, or to try to access other businesses' data, test vulnerabilities without authorisation, overload or tamper with the platform, or resell the service without a written agreement."] },
+      { h: "5. AI limits", p: ["The assistant uses artificial intelligence and can be wrong or leave things out. It is designed to answer only from the Customer's information and to hand over to a person when it does not know or the topic is sensitive, but it does not replace human review or give professional (legal, medical, financial or other) advice. The Customer must review its setup, supervise the replies and handle the conversations handed to it. The assistant's replies are sent on the Customer's behalf."] },
+      { h: "6. Plans and prices", p: [
+        "The Free plan costs nothing and answers with the options menu you build, without AI; it includes 1 channel, 2 people on the team, up to 500 conversations a month and keeps conversations for 30 days. When a limit is reached, the service tells you and new conversations go to your team.",
+        "The Basic, Pro and Business plans have a fixed monthly price shown before you pay, plus VAT. Each paid plan includes a number of AI units (UIA) per month; 1 unit is 1 answer from the assistant. If they run out, conversations go to your team until you buy a unit pack (one-time payment, never expires) or the next month starts. Unused monthly units do not roll over. What each plan includes is described on the pricing page.",
+      ] },
+      { h: "7. Subscription and payments", p: [
         "Paid plans are monthly subscriptions that renew automatically every month in Mexican pesos (MXN) until you cancel. The charge includes VAT, and the total is shown before you pay. Payments are processed by Mercado Pago, which receives and stores your card or account details: we neither see nor store them.",
-        "Once you have a subscription, you can cancel at any time from \"Plan and usage\", under \"Cancel subscription\". Cancellation takes effect at the end of the period already paid and you keep the plan until then. There are no partial refunds for the unused period, except what the law requires.",
-        "If we change the price of your plan, we will tell you at least 30 days in advance and you can cancel before it applies. If a payment fails, Mercado Pago will retry it; if it cannot be collected, your business moves to the Free plan and we do not delete your data.",
-        "If you need an invoice (CFDI), enter your tax details in \"Plan and usage\"; we issue it on request with those details. Mercado Pago also e-mails you a receipt for every payment.",
+        "Once you have a subscription, you can cancel at any time from \"Plan and usage\", under \"Cancel subscription\". Cancellation takes effect at the end of the period already paid and you keep the plan until then. Payments for periods and packs already covered are not refundable, except for a billing error on our side or what the law requires.",
+        "If we change the price of your plan, we will tell you at least 30 days in advance and you can cancel before it applies. If a payment fails, Mercado Pago will retry it; if it cannot be collected within the grace period, your business moves to the Free plan and we do not delete your data (except as its retention period says).",
+        "If you need an invoice (CFDI), enter your tax details in \"Plan and usage\"; we issue it on request with those details within the period tax rules set. Mercado Pago also e-mails you a receipt for every payment. The Customer is responsible for its tax details being correct.",
       ] },
-      { h: "8. Availability", p: ["The service is at an early stage and may have interruptions or changes. For now we do not offer a guaranteed service level."] },
-      { h: "9. Data and end of service", p: ["We process data according to the privacy notice. If you close your account, we will delete your business's data within a reasonable time, except what the law requires us to keep."] },
-      { h: "10. Liability", p: ["Liability limits, governing law and competent courts are to be defined with legal advice."] },
-      { h: "11. Changes", p: ["We will announce important changes in advance. Version: draft with no effective date. Contact: {contact}."] },
+      { h: "8. Intellectual property", p: [
+        "{brand}, its software, design, trademarks and documentation belong to {entity} or its licensors. We give you a limited, non-exclusive, non-transferable and revocable licence to use the service while these terms are in force. You may not copy, modify, decompile or create derivative works of the service.",
+        "The Customer's information, documents and conversations belong to it. The Customer allows us to store, process and display them only as needed to provide, protect and improve the service. We may use aggregated, anonymous usage data (which identifies neither the Customer nor any person) to run and improve {brand}. If you give us suggestions, we may use them with no obligation.",
+      ] },
+      { h: "9. Confidentiality", p: ["Each party will keep confidential the other's non-public information it learns through the service and use it only to perform these terms, unless it is public, already known, lawfully received from a third party or must be disclosed by order of an authority (telling the other party where the law allows)."] },
+      { h: "10. Availability and service changes", p: ["The service is at an early stage. We make reasonable efforts to keep it available, but it may be interrupted for maintenance, third-party failures (channels, AI, hosting, payments) or causes beyond our control, and we do not offer a guaranteed service level. We may improve, change or remove features; if we remove an essential feature of a paid plan, we will give reasonable notice."] },
+      { h: "11. Suspension and termination", p: [
+        "The Customer may close its account at any time. We may suspend or end the service, in whole or in part, if the Customer breaches these terms or the acceptable use rules, does not pay, if an authority or a channel provider requires it, or if its use puts the platform's or others' security at risk. Except in an emergency or when the law requires otherwise, we will give notice first and a chance to fix it.",
+        "On termination, the Customer may ask for a copy of its conversations during the following 30 days; after that we will delete its business's data, except what the law requires us to keep and conversations under legal hold.",
+      ] },
+      { h: "12. Warranties", p: ["The service is provided “as is” and “as available”. To the extent the law allows, we do not warrant that it will work without errors or interruptions, that AI replies will be accurate or complete, or that it fits any particular purpose of the Customer."] },
+      { h: "13. Liability", p: [
+        "To the extent the law allows, {entity} is not liable for indirect damages, lost profits, lost sales, customers or data, or for acts of third parties (channels, AI providers, hosting or payments), for what the Customer or its team configure or send, or for acts of God or force majeure.",
+        "{entity}'s total liability for any claim related to the service is limited to what the Customer paid for the service in the 12 months before the event giving rise to it (or MXN $1,000 if the Customer is on the Free plan). These limits do not apply in case of fraud or gross negligence, or where the law forbids limiting liability.",
+      ] },
+      { h: "14. Indemnity", p: ["The Customer will hold {entity}, its partners and employees harmless from any claim, fine or reasonable expense (including lawyers' fees) arising from the Customer's information or content, its breach of these terms, of the channels' policies or of the laws that apply to it towards its customers, or from lacking the legal basis to process its customers' data."] },
+      { h: "15. Third-party services", p: ["The service connects with third-party services (Meta, Telegram, Shopify, Mercado Pago, Google, AI and hosting providers) that have their own terms and may change or stop working. Their use is subject to those terms; {brand} is not responsible for them."] },
+      { h: "16. Changes to these terms", p: ["We may update these terms. We will publish the new version with its date and announce important changes by e-mail or in the panel at least 15 days in advance (30 days if prices change). If you do not agree, you can cancel before they apply; if you keep using the service afterwards, you accept them."] },
+      { h: "17. Governing law and jurisdiction", p: ["These terms are governed by the federal laws of the United Mexican States. For any dispute, the parties submit to the competent courts of {entity}'s domicile ({address}) and waive any other venue that may apply, without prejudice to consumers' non-waivable rights before the Federal Consumer Protection Agency (PROFECO)."] },
+      { h: "18. General provisions", p: ["If a clause is invalid, the rest remain in force. Not exercising a right does not waive it. The Customer may not assign these terms without our consent; we may assign them to a company of the same group or to whoever acquires the {brand} business. Notices are sent to the business owner's account e-mail and to {contact}. Version: draft with no effective date."] },
+    ],
+  },
+};
+
+// ---------------- data processing agreement (DRAFT) ----------------
+// Generic "contrato de encargo" (LFPDPPP: the business is the responsable, {brand} the encargado). Accepted together
+// with the terms; written to keep the business accountable for its own legal basis and instructions.
+export const dataAgreement: Record<Locale, LegalDoc> = {
+  es: {
+    title: "Acuerdo de tratamiento de datos",
+    description: "Cómo trata {brand} los datos de los clientes de cada negocio, como encargado.",
+    intro: "Este acuerdo forma parte de los Términos y condiciones de {brand} y se acepta junto con ellos. Regula el tratamiento de los datos personales de los clientes finales del Cliente que {entity} realiza por cuenta del Cliente al prestar el servicio. En la LFPDPPP, el Cliente es el responsable y {entity} es el encargado. En lo relativo a datos personales, este acuerdo prevalece sobre los Términos.",
+    sections: [
+      { h: "1. Objeto y datos tratados", p: [
+        "{entity} tratará los datos de los clientes finales del Cliente únicamente para prestar el servicio: recibir y enviar mensajes por los canales conectados, contestar con la información del Cliente, pasar conversaciones a su equipo, consultar pedidos si el Cliente conecta su tienda, mostrar la bandeja y conservar el historial durante el plazo de su plan.",
+        "Datos: nombre o usuario en el canal, identificador del chat o número, mensajes y archivos que envíen, y, si el Cliente lo activa, número de pedido y correo para consultar su estado. Titulares: las personas que escriben al Cliente por sus canales.",
+      ] },
+      { h: "2. Instrucciones del Cliente", p: [
+        "Las instrucciones del Cliente son estos documentos y la configuración que hace en el panel. {entity} no tratará los datos para fines propios ni distintos, salvo obligación legal. Si una instrucción le parece contraria a la ley, podrá no seguirla y avisará al Cliente.",
+      ] },
+      { h: "3. Obligaciones del Cliente", p: [
+        "El Cliente declara y garantiza que: tiene la base legal y, cuando se requiera, el consentimiento de sus clientes para que sus datos se traten con {brand} y sus proveedores, incluido el envío a proveedores de IA y fuera de México; les da su propio aviso de privacidad, que menciona este tratamiento; sus instrucciones son lícitas; y no configurará el servicio para recabar datos sensibles, datos de tarjetas, contraseñas ni datos de menores.",
+        "El Cliente atiende las solicitudes de sus clientes (derechos ARCO, revocación) y cuida el acceso de su equipo: quién entra, con qué rol y la seguridad de sus contraseñas.",
+      ] },
+      { h: "4. Confidencialidad y seguridad", p: [
+        "{entity} guardará confidencialidad sobre los datos, también después de terminado el servicio, y solo darán acceso a ellos las personas que lo necesiten para prestar el servicio, obligadas a confidencialidad.",
+        "{entity} mantiene medidas administrativas, técnicas y físicas razonables: separación de datos por negocio, control de acceso por rol, cifrado de las credenciales de integraciones, conexiones cifradas, contraseñas solo como hash, registros sin el texto de los mensajes ni datos de contacto, y borrado automático según el plazo de cada plan. Ninguna medida es infalible; {entity} no garantiza que no ocurra un incidente, pero actuará conforme a la cláusula 7.",
+      ] },
+      { h: "5. Subencargados", p: [
+        "El Cliente autoriza a {entity} a usar los subencargados que se listan en el Aviso de privacidad (entre ellos Supabase, Vercel, Anthropic, Mercado Pago y, según lo que el Cliente conecte, Meta, Telegram, Shopify y Resend), con quienes {entity} mantiene condiciones de confidencialidad y seguridad. {entity} publicará los cambios a esa lista; si el Cliente no está de acuerdo con un nuevo subencargado, puede terminar el servicio, que es su único recurso.",
+        "Los canales (Meta, Telegram), la tienda (Shopify) y el correo (Resend) se usan con las cuentas del propio Cliente, bajo sus propios términos con esos terceros.",
+      ] },
+      { h: "6. Transferencias internacionales", p: ["El Cliente autoriza que los datos se alojen y procesen fuera de México, principalmente en Estados Unidos, por los subencargados indicados, que están obligados a proteger los datos con medidas equivalentes."] },
+      { h: "7. Vulneraciones de seguridad", p: ["Si {entity} confirma una vulneración de seguridad que afecte los datos del Cliente, le avisará sin demora injustificada y en un plazo máximo de 72 horas desde que la confirme, con lo que sepa de lo ocurrido, los datos afectados y las medidas tomadas, y le ayudará en lo razonable. Corresponde al Cliente, como responsable, informar a sus clientes cuando la ley lo exija."] },
+      { h: "8. Asistencia al Cliente", p: ["{entity} ofrece en el panel herramientas para que el Cliente consulte, exporte y borre las conversaciones de un cliente. Si un titular escribe directamente a {entity}, la solicitud se canaliza al Cliente. La asistencia adicional fuera de lo razonable puede tener un costo, acordado antes."] },
+      { h: "9. Conservación y devolución", p: ["Los datos se conservan según el plazo del plan del Cliente (Gratis 30 días, Básico 90, Pro 180 y Negocio 365) y se borran automáticamente después, salvo las conversaciones en resguardo legal. Al terminar el servicio, el Cliente puede pedir una copia durante 30 días; después {entity} borrará los datos, salvo lo que la ley obligue a conservar."] },
+      { h: "10. Verificación", p: ["A solicitud razonable del Cliente, como máximo una vez al año, {entity} responderá por escrito un cuestionario sobre sus medidas de seguridad. Una revisión presencial solo procede si la ordena una autoridad competente, con aviso previo, en horas hábiles, a costa del Cliente y con compromiso de confidencialidad."] },
+      { h: "11. Responsabilidad", p: ["Cada parte responde por el cumplimiento de sus propias obligaciones legales. La responsabilidad de {entity} bajo este acuerdo está sujeta a los límites de los Términos. El Cliente sacará en paz y a salvo a {entity} de reclamaciones o sanciones derivadas de la falta de base legal, de aviso de privacidad o de instrucciones ilícitas del Cliente."] },
+      { h: "12. Vigencia", p: ["Este acuerdo está vigente mientras el Cliente use el servicio y hasta que {entity} borre sus datos. Versión: borrador sin fecha de vigencia. Contacto: {contact}."] },
+    ],
+  },
+  en: {
+    title: "Data processing agreement",
+    description: "How {brand} processes each business's customer data, as processor.",
+    intro: "This agreement is part of the {brand} Terms and conditions and is accepted with them. It governs the processing of the personal data of the Customer's end customers that {entity} carries out on the Customer's behalf when providing the service. Under the LFPDPPP, the Customer is the controller and {entity} is the processor. On personal data matters, this agreement prevails over the Terms. The Spanish version prevails.",
+    sections: [
+      { h: "1. Purpose and data processed", p: [
+        "{entity} will process the Customer's end customers' data only to provide the service: receive and send messages on the connected channels, answer with the Customer's information, hand conversations to its team, look up orders if the Customer connects its store, show the inbox and keep the history for its plan's period.",
+        "Data: name or username on the channel, chat identifier or number, the messages and files they send and, if the Customer enables it, an order number and e-mail to look up its status. Data subjects: the people who write to the Customer on its channels.",
+      ] },
+      { h: "2. The Customer's instructions", p: ["The Customer's instructions are these documents and the settings it makes in the panel. {entity} will not process the data for its own or other purposes, except where the law requires. If an instruction seems unlawful, it may decline to follow it and will tell the Customer."] },
+      { h: "3. The Customer's obligations", p: [
+        "The Customer represents and warrants that: it has the legal basis and, where required, its customers' consent for their data to be processed with {brand} and its providers, including sending it to AI providers and outside Mexico; it gives them its own privacy notice mentioning this processing; its instructions are lawful; and it will not configure the service to collect sensitive data, card details, passwords or minors' data.",
+        "The Customer handles its customers' requests (ARCO rights, withdrawal) and controls its team's access: who joins, with which role and the security of their passwords.",
+      ] },
+      { h: "4. Confidentiality and security", p: [
+        "{entity} will keep the data confidential, also after the service ends, and only people who need it to provide the service, bound by confidentiality, will have access.",
+        "{entity} maintains reasonable administrative, technical and physical measures: data separated per business, role-based access, encrypted integration credentials, encrypted connections, passwords only as a hash, logs without message text or contact details, and automatic deletion per each plan's period. No measure is infallible; {entity} does not guarantee that no incident will occur, but will act under clause 7.",
+      ] },
+      { h: "5. Sub-processors", p: [
+        "The Customer authorises {entity} to use the sub-processors listed in the Privacy notice (including Supabase, Vercel, Anthropic, Mercado Pago and, depending on what the Customer connects, Meta, Telegram, Shopify and Resend), with whom {entity} keeps confidentiality and security terms. {entity} will publish changes to that list; if the Customer disagrees with a new sub-processor, it may end the service, which is its only remedy.",
+        "Channels (Meta, Telegram), the store (Shopify) and e-mail (Resend) are used with the Customer's own accounts, under its own terms with those third parties.",
+      ] },
+      { h: "6. International transfers", p: ["The Customer authorises the data to be hosted and processed outside Mexico, mainly in the United States, by the listed sub-processors, which must protect it with equivalent measures."] },
+      { h: "7. Security breaches", p: ["If {entity} confirms a security breach affecting the Customer's data, it will tell the Customer without undue delay and within 72 hours of confirming it, with what it knows about what happened, the data affected and the measures taken, and will help as reasonable. The Customer, as controller, informs its customers when the law requires."] },
+      { h: "8. Assistance", p: ["{entity} provides tools in the panel for the Customer to look up, export and delete a customer's conversations. If a data subject writes to {entity} directly, the request is passed to the Customer. Additional assistance beyond what is reasonable may have a cost, agreed beforehand."] },
+      { h: "9. Retention and return", p: ["Data is kept for the Customer's plan period (Free 30 days, Basic 90, Pro 180 and Business 365) and deleted automatically afterwards, except conversations under legal hold. When the service ends, the Customer may ask for a copy for 30 days; after that {entity} will delete the data, except what the law requires it to keep."] },
+      { h: "10. Verification", p: ["On the Customer's reasonable request, at most once a year, {entity} will answer a written questionnaire about its security measures. An on-site review only applies if a competent authority orders it, with prior notice, during business hours, at the Customer's cost and under confidentiality."] },
+      { h: "11. Liability", p: ["Each party is liable for meeting its own legal obligations. {entity}'s liability under this agreement is subject to the limits in the Terms. The Customer will hold {entity} harmless from claims or penalties arising from the Customer's lack of legal basis, lack of a privacy notice or unlawful instructions."] },
+      { h: "12. Term", p: ["This agreement is in force while the Customer uses the service and until {entity} deletes its data. Version: draft with no effective date. Contact: {contact}."] },
     ],
   },
 };
@@ -563,7 +705,7 @@ export const deletion: Record<Locale, LegalDoc> = {
         "Tus conversaciones y mensajes con ese negocio y los avisos de traspaso ligados a ellas. Queda un registro, sin tu información de contacto, de que la solicitud se recibió y se atendió.",
         "Excepción: una conversación escalada por seguridad o por un tema legal puede conservarse mientras sea necesario (su texto se enmascara con el tiempo). Si es tu caso, te lo diremos.",
       ] },
-      { h: "5. Aunque no lo pidas", p: ["Los mensajes se borran solos después de 90 días (valor por defecto). Más detalles en el aviso de privacidad."] },
+      { h: "5. Aunque no lo pidas", p: ["Los mensajes se borran solos según el plan del negocio (de 30 a 365 días después del último mensaje). Más detalles en el aviso de privacidad."] },
     ],
   },
   en: {
@@ -581,7 +723,7 @@ export const deletion: Record<Locale, LegalDoc> = {
         "Your conversations and messages with that business and the handoff notices linked to them. A record without your contact details is kept showing the request was received and handled.",
         "Exception: a conversation escalated for safety or a legal matter may be kept while needed (its text is masked over time). If that is your case, we will tell you.",
       ] },
-      { h: "5. Even if you do not ask", p: ["Messages are deleted automatically after 90 days (default). More details in the privacy notice."] },
+      { h: "5. Even if you do not ask", p: ["Messages are deleted automatically according to the business's plan (30 to 365 days after the last message). More details in the privacy notice."] },
     ],
   },
 };

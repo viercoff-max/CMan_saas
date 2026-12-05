@@ -228,13 +228,13 @@ cámbialo desde la consola si debe seguir con IA.
 - **El botón no se ve** mientras `GOOGLE_SIGNIN_ENABLED` no sea `1`.
 - **Lo que haces tú, en este orden:**
   1. En Google Cloud Console: crea un «ID de cliente de OAuth» de tipo «Aplicación web».
-     - Orígenes autorizados: `https://holaconversa.com`.
+     - Orígenes autorizados: `https://www.holaconversa.com`.
      - URI de redireccionamiento autorizado: `https://mtujcjprgvqmnushpoph.supabase.co/auth/v1/callback`.
      - En la pantalla de consentimiento, pon el nombre de la app, el logo y los enlaces a `/privacidad` y `/terminos`.
        Solo pide correo y perfil.
   2. En Supabase → Authentication → Sign In / Providers → Google: actívalo y pega el ID y el secreto del cliente.
      El secreto queda solo en Supabase, nunca en el código ni en Vercel.
-  3. En Supabase → Authentication → URL Configuration: agrega `https://holaconversa.com/auth/callback**` a
+  3. En Supabase → Authentication → URL Configuration: agrega `https://www.holaconversa.com/auth/callback**` a
      «Redirect URLs».
   4. En Vercel: `GOOGLE_SIGNIN_ENABLED=1` y vuelve a desplegar.
   5. Prueba con una cuenta de Google que no tenga negocio. Debe llegar a «Tu negocio» y pedir los Términos.
@@ -266,13 +266,13 @@ cámbialo desde la consola si debe seguir con IA.
   2. En «Credenciales de prueba», copia el Access Token (`TEST-...`). Crea dos cuentas de prueba, una vendedora y una
      compradora, para pagar sin dinero real.
   3. En «Webhooks», en modo de prueba:
-     - URL: `https://holaconversa.com/api/webhooks/mercadopago`.
+     - URL: `https://www.holaconversa.com/api/webhooks/mercadopago`.
      - Eventos: «Pagos» (`payment`), «Planes y suscripciones» (`subscription_preapproval`) y
        `subscription_authorized_payment`.
      - Copia la «clave secreta».
   4. En Vercel:
      - `BILLING_PROVIDER=mercadopago`, `MP_ACCESS_TOKEN` y `MP_WEBHOOK_SECRET`.
-     - Con `PUBLIC_URL=https://holaconversa.com`.
+     - Con `PUBLIC_URL=https://www.holaconversa.com`.
      - Despliega. Con `TEST-` solo los administradores de la plataforma ven los botones, salvo con
        `BILLING_TEST_OPEN=1`.
   5. Prueba con la compradora:
@@ -292,8 +292,25 @@ cámbialo desde la consola si debe seguir con IA.
   - que el link de pago de la suscripción acepte cuentas de prueba.
 - **Stripe, si se vuelve a usar:** su migración `20261201120000_billing.sql` todavía no acepta el plan `basic`.
 
+### 4: límites del plan Gratis, conservación por plan y cambio de plan sin cobro (2026-12-04)
+- **Gratis** (`src/lib/plans/limits.ts`), revisado en el servidor:
+  - **1 canal:** conectar un segundo canal responde «El plan Gratis incluye 1 canal»; volver a conectar el mismo sí se
+    puede.
+  - **2 personas:** cuenta los miembros más las invitaciones pendientes.
+  - **500 conversaciones al mes:** desde la conversación nueva número 501 del mes, el menú ya no contesta y la
+    conversación pasa al equipo. No se pierde ningún mensaje.
+- **Conservación por plan** (limpieza `npm run purge`): Gratis 30 días, Básico 90, Pro 180 y Negocio 365.
+  `RETENTION_DAYS` solo aplica si no se puede leer el plan.
+- **Cambio de plan sin cobro:** un administrador de la plataforma (`PLATFORM_ADMIN_EMAILS`) ve en «Plan y uso» una
+  tarjeta para poner el negocio en el que está en cualquier plan, sin Mercado Pago. Es para la cuenta demo (Demo Store)
+  y las pruebas. Usa la misma regla y la misma bitácora que «Cambiar plan» en la consola.
+- **Textos legales** (borrador, `LEGAL_DRAFT = true`), conforme a la LFPDPPP de 2025:
+  - Aviso de privacidad integral y Términos para negocios.
+  - Acuerdo de tratamiento de datos (contrato de encargo) nuevo, en `/acuerdo-de-datos`.
+  - Faltan los datos de `brand.ts` y la revisión de un abogado.
+
 **Pendiente:**
-- Aplicar los límites del plan Gratis (1 canal, 2 personas, 500 conversaciones, 30 días).
+- Aplicar los límites de los planes de pago (canales, personas, documentos). Hoy solo se muestran en `/precios`.
 
 ## Suscripciones mensuales con Stripe (rama `feat/stripe-billing`, sin publicar; APAGADO desde el 2026-12-04)
 > Desde el 2026-12-04 el proveedor es Mercado Pago (arriba). Stripe solo se enciende con `BILLING_PROVIDER=stripe`.
@@ -337,7 +354,7 @@ manda su recibo; tú emites la factura con los datos fiscales que el negocio cap
    `AI_CAP_BUSINESS` (10 000 000): tope de IA que recibe el negocio al activarse el plan (nunca se baja un tope más alto
    puesto a mano); `BILLING_PAST_DUE_GRACE_DAYS` (14); `STRIPE_TEST_OPEN` (solo pruebas, ver arriba).
 5. Crear el endpoint del webhook **con la versión de API `2026-11-18.endive`** (Developers → Webhooks → *Add endpoint* →
-   *Show advanced options* → *API version*): **`https://holaconversa.com/api/webhooks/stripe`**, con estos 6 eventos y
+   *Show advanced options* → *API version*): **`https://www.holaconversa.com/api/webhooks/stripe`**, con estos 6 eventos y
    ninguno más: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
    `customer.subscription.deleted`, `invoice.payment_failed`, `invoice.paid`. Copia su *signing secret* (`whsec_…`) a
    `STRIPE_WEBHOOK_SECRET` y vuelve a desplegar. El webhook usa cada evento solo como aviso y lee la suscripción actual

@@ -53,6 +53,7 @@ export default async function MarketingLayout({ children }: { children: React.Re
           <nav aria-label={t("footer.legal")} className="flex flex-wrap gap-x-4 gap-y-2">
             <Link href="/privacidad" className={footLink}>{t("footer.privacy")}</Link>
             <Link href="/terminos" className={footLink}>{t("footer.terms")}</Link>
+            <Link href="/acuerdo-de-datos" className={footLink}>{t("footer.dpa")}</Link>
             <Link href="/eliminar-datos" className={footLink}>{t("footer.deletion")}</Link>
           </nav>
         </div>

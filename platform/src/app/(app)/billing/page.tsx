@@ -17,7 +17,7 @@ import { fmtDay, formatMoney, priceLine } from "@/lib/billing/format";
 import { hasRole } from "@/lib/auth/roles";
 import { loadBillingView, loadMpView, loadUsageSummary } from "./data";
 import { MpNotices, MpPackCard, MpPlanAction, MpSubscriptionCard } from "./MpBilling";
-import { portalAction, subscribeAction } from "./actions";
+import { adminPlanAction, portalAction, subscribeAction } from "./actions";
 import { billingDict } from "./dict";
 import { TaxInfoForm } from "./TaxInfoForm";
 import { fmtDate, fmtMonth, fmtNum } from "./usage";
@@ -42,7 +42,11 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
   const sp: SP = (await searchParams) ?? {};
   const [view, mp] = await Promise.all([loadBillingView(s.tenantId, s.role, s.userId), loadMpView(s.tenantId, s.role, s.userId, now)]);
   // After the Mercado Pago checks (an overdue subscription may have moved the plan), so the usage shows the current plan.
-  const [u, members] = await Promise.all([loadUsageSummary(s.tenantId, now), getData().members.list(s.tenantId)]);
+  const [u, members, platformAdmin] = await Promise.all([
+    loadUsageSummary(s.tenantId, now), getData().members.list(s.tenantId),
+    getData().platformAdmins.isPlatformAdmin(s.userId).then((v) => v === true, () => false),
+  ]);
+  const planSet = one(sp.plan_set);
   const planName = (id: string) => pc.plans.find((p) => p.id === id)?.name ?? id;
   const renews = fmtDate(u.renewsAt, locale);
   const num = (v: number) => fmtNum(v, locale);
@@ -134,6 +138,23 @@ export default async function BillingPage({ searchParams }: { searchParams?: Pro
             )}
           </section>
         </Card>
+      )}
+
+      {platformAdmin && (
+        <section className="mb-6 rounded-2xl border border-dashed border-brand/50 bg-surface p-5" aria-labelledby="admin-plan" data-testid="admin-plan">
+          <h2 id="admin-plan" className="text-base font-semibold text-ink">{t("admin.title")}</h2>
+          <p className="mt-1 text-sm text-muted">{t("admin.body")}</p>
+          {planSet === "1" && <p className="mt-3 text-sm text-ink" role="status" data-testid="admin-plan-done">{t("admin.done", { plan: planName(u.plan) })}</p>}
+          {planSet === "0" && <p className="mt-3 text-sm text-danger" role="alert">{t("admin.failed")}</p>}
+          <form action={adminPlanAction} className="mt-4 flex flex-wrap gap-2">
+            {pc.plans.map((p) => (
+              <Button key={p.id} type="submit" name="plan" value={p.id} variant={p.id === u.plan ? "primary" : "secondary"}
+                disabled={p.id === u.plan} aria-pressed={p.id === u.plan}>
+                {p.name}
+              </Button>
+            ))}
+          </form>
+        </section>
       )}
 
       {mp.enabled && <MpSubscriptionCard mp={mp} owner={owner} planName={planName} locale={locale} t={t} />}

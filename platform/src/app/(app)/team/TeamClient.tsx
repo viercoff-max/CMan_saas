@@ -25,7 +25,7 @@ export function TeamClient({ members, invites, canManage, isAdmin, supabase }: {
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const errText = (e: string) => t(e === "invalid" ? "team.errInvalid" : e === "forbidden" ? "team.errForbidden" : "team.errFailed");
+  const errText = (e: string) => t(e === "invalid" ? "team.errInvalid" : e === "forbidden" ? "team.errForbidden" : e === "plan_limit" ? "team.errPlanLimit" : "team.errFailed");
   const run = (fn: () => Promise<{ ok: boolean; error?: string }>) => start(async () => {
     setError(null);
     try {

@@ -25,6 +25,7 @@ import { validateReply } from "./validate";
 import { isLegacyDefault } from "../context/settings";
 import { menuStep } from "../menu/step";
 import { enforceMpPlanCached } from "../billing/mp-flows";
+import { freeConversationOverLimit } from "../plans/limits";
 
 // Re-export pure helpers (handy for tests and other modules).
 export { detectActionRequest, detectEscalation } from "./escalate";
@@ -63,6 +64,8 @@ export interface EngineState {
   throttledAt?: number;
   /** Plan Gratis: where the customer is in the options menu (ids of the opened sub-menus). */
   menu?: { path: string[] };
+  /** Plan Gratis: the UTC month (YYYY-MM) this conversation was counted in (monthly conversation limit). */
+  monthKey?: string;
 }
 
 /** InboundEvent plus optional engine-only fields (types.ts is shared; channels may pass `media`). */
@@ -233,6 +236,11 @@ async function menuAnswer(ctx: Ctx): Promise<EngineReply> {
   let saved: Awaited<ReturnType<ReturnType<typeof getData>["menus"]["get"]>> = null;
   try { saved = await getData().menus.get(ctx.tenantId); } catch (e) { console.error("[engine] menu read failed:", e instanceof Error ? e.message : "error"); }
   if (!saved) return escalate(ctx, "no_answer", "no_answer", { intent: "menu_missing" });
+  // Monthly limit of the free plan: a NEW conversation past it goes straight to the team (nothing is lost).
+  if (ctx.conv.channel !== "simulator" && await freeConversationOverLimit(ctx.tenantId, ctx.conv.id, state, ctx.now)) {
+    delete state.menu;
+    return escalate(ctx, "no_answer", "no_answer", { intent: "plan_limit" });
+  }
   const path = !state.menu || isGreetingOnly(ctx.text) ? null : state.menu.path;
   const step = menuStep(saved.menu, path, ctx.text, ctx.lang === "en" ? "en" : "es");
   if (step.kind === "handoff") {

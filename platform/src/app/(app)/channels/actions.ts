@@ -14,6 +14,8 @@ import { metaPlatformReady, whatsappPlatformReady } from "@/lib/platform/channel
 import type { OwnMetaSecrets } from "@/lib/channels/meta-own";
 import { domainOf, isEmailAddress, isResendApiKey, isSigningSecret, testResendAccount, type EmailChannelSecrets } from "@/lib/channels/email";
 import { isManychatApiKey, manychatGetInfo, newManychatRequestToken, type ManychatSecrets } from "@/lib/channels/manychat";
+import { channelLimitReached } from "@/lib/plans/limits";
+import type { ChannelAccountKey } from "@/lib/data/types";
 
 const id = z.string().trim().min(3).max(64).regex(/^[A-Za-z0-9_.-]+$/);
 const token = z.string().trim().min(10).max(1024);
@@ -28,7 +30,14 @@ const Schemas = {
 type Ch = keyof typeof Schemas;
 const isCh = (c: string): c is Ch => c in Schemas;
 
-export type ConnectResult = { ok: true; name: string } | { ok: false; error: GraphFailure | "invalid" | "auth" | "in_use" | "app_secret" };
+export type ConnectResult = { ok: true; name: string } | { ok: false; error: GraphFailure | "invalid" | "auth" | "in_use" | "app_secret" | "plan_limit" };
+
+/** Plan Gratis: 1 channel (lib/plans/limits.ts). Checked before any external call; audited without details. */
+async function overChannelLimit(tenantId: string, userId: string, channel: ChannelAccountKey): Promise<boolean> {
+  if (!(await channelLimitReached(tenantId, channel))) return false;
+  await getData().audit.log(tenantId, userId, "channel.connect_failed", `${channel}:plan_limit`);
+  return true;
+}
 
 /**
  * Tests the credentials against the Graph API first (and subscribes the app to the account's webhooks); stores the
@@ -45,6 +54,7 @@ export async function connectChannel(channel: string, input: unknown): Promise<C
   const appSecret = (d.appSecret ?? "").trim();
   const platformReady = channel === "whatsapp" ? whatsappPlatformReady() : metaPlatformReady();
   if (appSecret ? !APP_SECRET_SHAPE.test(appSecret) : !platformReady) return { ok: false, error: "app_secret" };
+  if (await overChannelLimit(s.tenantId, s.userId, channel)) return { ok: false, error: "plan_limit" };
 
   // One Page / IG account / WhatsApp number belongs to ONE brand (webhook routing). Checked before calling Graph, and the
   // unique index uq_channel_external (db.ts) is the race-proof backstop below.
@@ -109,7 +119,7 @@ export async function disconnectChannel(channel: string): Promise<{ ok: boolean 
 export type TelegramWebhookState = "ok" | "needs_https" | "failed";
 export type TelegramConnectResult =
   | { ok: true; username: string; webhook: TelegramWebhookState }
-  | { ok: false; error: "invalid" | "auth" | "token" | "network" | "rate" | "in_use" | "unknown" };
+  | { ok: false; error: "invalid" | "auth" | "token" | "network" | "rate" | "in_use" | "unknown" | "plan_limit" };
 
 const TelegramInput = z.object({ botToken: z.string().trim().max(200) });
 
@@ -142,6 +152,7 @@ export async function connectTelegram(input: unknown): Promise<TelegramConnectRe
   if (!p.success || !isTelegramBotToken(p.data.botToken)) return { ok: false, error: "invalid" };
   const botToken = p.data.botToken;
   const data = getData();
+  if (await overChannelLimit(s.tenantId, s.userId, "telegram")) return { ok: false, error: "plan_limit" };
 
   const me = await telegramGetMe(botToken);
   if (!me.ok) {
@@ -215,7 +226,7 @@ export async function disconnectTelegram(): Promise<{ ok: boolean }> {
 // in the business's ManyChat flow). Neither the key nor the token is logged or put in audit details.
 export type ManychatConnectResult =
   | { ok: true; name: string }
-  | { ok: false; error: "invalid" | "auth" | "token" | "plan" | "network" | "rate" | "in_use" | "unknown" };
+  | { ok: false; error: "invalid" | "auth" | "token" | "plan" | "network" | "rate" | "in_use" | "unknown" | "plan_limit" };
 
 const ManychatInput = z.object({ apiKey: z.string().trim().max(300) });
 
@@ -227,6 +238,7 @@ export async function connectManychat(input: unknown): Promise<ManychatConnectRe
   if (!p.success || !isManychatApiKey(p.data.apiKey)) return { ok: false, error: "invalid" };
   const apiKey = p.data.apiKey.trim();
   const data = getData();
+  if (await overChannelLimit(s.tenantId, s.userId, "manychat")) return { ok: false, error: "plan_limit" };
   const info = await manychatGetInfo(apiKey);
   if (!info.ok) {
     await data.audit.log(s.tenantId, s.userId, "channel.connect_failed", `manychat:${info.error}`);
@@ -284,7 +296,7 @@ export async function disconnectManychat(): Promise<{ ok: boolean }> {
 // business then points a Resend "email.received" webhook at the URL shown in /channels. Nothing secret is logged.
 export type EmailConnectResult =
   | { ok: true; address: string; domainChecked: boolean }
-  | { ok: false; error: "invalid" | "auth" | "token" | "domain" | "secret" | "network" | "rate" | "in_use" | "unknown" };
+  | { ok: false; error: "invalid" | "auth" | "token" | "domain" | "secret" | "network" | "rate" | "in_use" | "unknown" | "plan_limit" };
 
 const EmailInput = z.object({ apiKey: z.string().trim().max(300), address: z.string().trim().max(254), signingSecret: z.string().trim().max(300).optional() });
 
@@ -301,6 +313,7 @@ export async function connectEmail(input: unknown): Promise<EmailConnectResult> 
   const data = getData();
   const previous = await data.secrets.get<EmailChannelSecrets>(s.tenantId, "channel", "email");
   const signingSecret = givenSecret || previous?.signingSecret || "";
+  if (await overChannelLimit(s.tenantId, s.userId, "email")) return { ok: false, error: "plan_limit" };
   const owner = await data.channels.findTenantByExternalId("email", address);
   if (owner && owner !== s.tenantId) {
     await data.audit.log(s.tenantId, s.userId, "channel.connect_failed", "email:in_use");

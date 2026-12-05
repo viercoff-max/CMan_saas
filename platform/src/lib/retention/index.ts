@@ -6,6 +6,7 @@ import { LEGAL_HOLD_REASONS, isLegalHoldReason } from "../data/rules";
 import type { CustomerConversation } from "../data/types";
 import { hashKey, purgeSecurityRows } from "../security/rate-limit";
 import { deleteOutboxFor, outboxDirs, purgeOutboxBefore } from "../storage/outbox";
+import { retentionDaysFor } from "../plans/limits";
 
 export { outboxDirs };
 
@@ -18,7 +19,11 @@ function intEnv(name: string, def: number, min: number): number {
   const n = Number(process.env[name]);
   return Number.isFinite(n) && n > 0 ? Math.max(min, Math.floor(n)) : def;
 }
-/** Days to keep ordinary conversations. Owner rule: at least 1 month. Default 90. */
+/**
+ * Days to keep ordinary conversations when a tenant's plan is unknown. Owner rule: at least 1 month. Default 90.
+ * Each tenant's own window comes from its plan (lib/plans/limits.ts PLAN_RETENTION_DAYS: Gratis 30, Básico 90, Pro 180,
+ * Negocio 365), the same numbers /precios and the privacy notice promise.
+ */
 export const retentionDays = () => intEnv("RETENTION_DAYS", 90, 30);
 /** Legal-hold conversations are kept, but their message bodies are masked after this many days. */
 export const legalHoldMaskDays = () => intEnv("LEGAL_HOLD_MASK_DAYS", 365, 30);
@@ -50,7 +55,10 @@ export async function purgeOldData(tenantId?: string, now: Date = new Date()): P
   const tenants = tenantId ? [tenantId] : await data.retention.tenantIds();
   for (const t of tenants) {
     res.tenants++;
-    const p = await data.retention.purgeTenant(t, { cutoff, maskCutoff, maskedBody: MASKED_BODY });
+    const plan = await data.tenants.get(t).then((x) => x?.plan ?? null, () => null);
+    const tDays = retentionDaysFor(plan, days);
+    const tCutoff = tDays === days ? cutoff : new Date(now.getTime() - tDays * DAY_MS).toISOString();
+    const p = await data.retention.purgeTenant(t, { cutoff: tCutoff, maskCutoff, maskedBody: MASKED_BODY });
     const msgs = p.messagesDeleted, convs = p.conversationsDeleted, masked = p.messagesMasked;
     const files = await deleteOutboxFor(t, p.deletedConversationIds);
     // Customer records left without any conversation hold personal data (name, email, phone): delete them too.
