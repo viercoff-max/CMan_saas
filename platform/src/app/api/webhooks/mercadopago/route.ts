@@ -5,7 +5,7 @@
 //   trusted) and applied only to the business that owns OUR stored id (lib/billing/mp-flows.ts). Applying is
 //   idempotent, so a repeated notification is harmless. A failure answers 500 so Mercado Pago retries.
 // Logs carry the topic and short codes only: never amounts, e-mails, names or payer data.
-import { mpEnabled, mpErrorCode, mpWebhookSecret, verifyMpSignature } from "@/lib/billing/mercadopago";
+import { mpEnabled, mpErrorCode, mpSignatureDiag, mpWebhookSecret, verifyMpSignature } from "@/lib/billing/mercadopago";
 import { handleAuthorizedPayment, handlePayment, syncPreapproval } from "@/lib/billing/mp-flows";
 import { MP_ID_RE } from "@/lib/data/rules";
 
@@ -36,7 +36,12 @@ export async function POST(req: Request) {
   const dataId = qId ?? bId;
   if (qId && bId && qId !== bId) return json(400, { error: "id_mismatch" });
   if (!verifyMpSignature({ signature: req.headers.get("x-signature"), requestId: req.headers.get("x-request-id"), dataId, secret })) {
-    console.warn("[mercadopago webhook] rejected: signature_invalid");
+    const diag = mpSignatureDiag({
+      signature: req.headers.get("x-signature"), requestId: req.headers.get("x-request-id"), queryDataId: qId, bodyDataId: bId,
+      queryId: url.searchParams.get("id"), secret, sourceNews: url.searchParams.get("source_news"),
+      topic: String(body?.type ?? url.searchParams.get("type") ?? url.searchParams.get("topic") ?? body?.topic ?? ""),
+    });
+    console.warn(`[mercadopago webhook] rejected: signature_invalid ${diag}`); // codes only: no secret, id or payer data
     return json(401, { error: "invalid_signature" });
   }
   const topic = String(body?.type ?? url.searchParams.get("type") ?? body?.topic ?? "");

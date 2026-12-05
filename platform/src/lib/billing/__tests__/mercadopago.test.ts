@@ -21,7 +21,7 @@ import { POST as webhook } from "@/app/api/webhooks/mercadopago/route";
 import type { TenantPlan } from "@/lib/data/types";
 import type { BillingActor } from "../flows";
 import { billingEnabled } from "../stripe";
-import { mpConfig, mpEnabled, mpMode, setMpFetchForTests, verifyMpSignature } from "../mercadopago";
+import { mpConfig, mpEnabled, mpMode, mpSignatureDiag, setMpFetchForTests, verifyMpSignature } from "../mercadopago";
 import { cancelMpSubscriptions, enforceMpPlan, handlePayment, isMpCheckoutUrl, startMpSubscription, startPackPurchase, syncPreapproval } from "../mp-flows";
 import { givesPlan, lapsedPlan, matchesRow, planFromSubscriptions, snapshotFromPreapproval, subscriptionRef } from "../mp-sync";
 
@@ -144,6 +144,25 @@ describe("configuration", () => {
 });
 
 // ================================================================== signature
+describe("mpSignatureDiag", () => {
+  const sig = (manifest: string) => createHmac("sha256", SECRET).update(manifest).digest("hex");
+  const ts = "1700000000";
+  const base = { requestId: "req-1", queryDataId: "123456", bodyDataId: "123456", queryId: null, secret: SECRET, sourceNews: "webhooks", topic: "payment", nowMs: Number(ts) * 1000 + 5000 };
+  it("names the alternative manifest that would match, as codes only (no secret, id, hash or request id)", () => {
+    const noReq = `ts=${ts},v1=${sig(`id:123456;ts:${ts};`)}`;
+    const out = mpSignatureDiag({ ...base, signature: noReq });
+    expect(out).toBe("sig=1 ts=1 v1=1 drift_s=5 req=1 qdid=1 bdid=1 qid=0 src=webhooks topic=payment alt=query_noreq");
+    for (const leak of [SECRET, "123456", "req-1", sig(`id:123456;ts:${ts};`)]) expect(out).not.toContain(leak);
+    const ipn = `ts=${ts},v1=${sig(`id:777;request-id:req-1;ts:${ts};`)}`;
+    expect(mpSignatureDiag({ ...base, queryDataId: null, bodyDataId: null, queryId: "777", signature: ipn, sourceNews: "ipn" })).toMatch(/ src=ipn .* alt=id$/);
+  });
+  it("wrong secret or no header: alt=none; unknown words are 'other'", () => {
+    const other = `ts=${ts},v1=${createHmac("sha256", "not-the-secret").update(`id:123456;request-id:req-1;ts:${ts};`).digest("hex")}`;
+    expect(mpSignatureDiag({ ...base, signature: other })).toContain("alt=none");
+    expect(mpSignatureDiag({ ...base, signature: null, sourceNews: "<script>", topic: "x@y" })).toBe("sig=0 ts=0 v1=0 drift_s=- req=1 qdid=1 bdid=1 qid=0 src=other topic=other alt=none");
+  });
+});
+
 describe("verifyMpSignature", () => {
   const ts = "1764850000";
   const sig = (manifest: string, secret = SECRET) => createHmac("sha256", secret).update(manifest).digest("hex");

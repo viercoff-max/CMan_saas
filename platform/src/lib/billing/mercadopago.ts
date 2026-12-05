@@ -129,6 +129,33 @@ export const getAuthorizedPayment = (id: string): Promise<MpAuthorizedPayment> =
  * manifest "id:<data.id>;request-id:<x-request-id>;ts:<ts>;" (id and request-id left out when absent), compared in
  * constant time. Same algorithm as Mercado Pago's official Node SDK (src/utils/webhook). `toleranceS` rejects old ts.
  */
+/**
+ * Why a notification failed the signature check, as short codes only (never the secret, its length, a hash, an id or
+ * payer data): which inputs were present, how old ts is, and which alternative manifest (if any) WOULD have matched.
+ * Diagnostic for the rejected-notification log; never used to accept a notification.
+ */
+export function mpSignatureDiag(input: { signature: string | null; requestId: string | null; queryDataId: string | null; bodyDataId: string | null; queryId: string | null; secret: string; sourceNews: string | null; topic: string | null; nowMs?: number }): string {
+  const sig = input.signature ?? "";
+  const ts = /(?:^|,)\s*ts\s*=\s*(\d{1,13})/i.exec(sig)?.[1] ?? "";
+  const v1 = (sig.match(/(?:^|,)\s*v1\s*=/gi) ?? []).length;
+  const drift = ts ? Math.round(((input.nowMs ?? Date.now()) - Number(ts) * 1000) / 1000) : null;
+  const word = (v: string | null, ok: string[]) => (v == null || v === "" ? "-" : ok.includes(v) ? v : "other");
+  const tryIt = (dataId: string | null, requestId: string | null) =>
+    verifyMpSignature({ signature: input.signature, requestId, dataId, secret: input.secret });
+  const alts: [string, string | null, string | null][] = [
+    ["query_noreq", input.queryDataId, null], ["body", input.bodyDataId, input.requestId], ["body_noreq", input.bodyDataId, null],
+    ["id", input.queryId, input.requestId], ["id_noreq", input.queryId, null], ["noid", null, input.requestId], ["noid_noreq", null, null],
+  ];
+  const match = alts.find(([, d, r]) => tryIt(d, r))?.[0] ?? "none";
+  return [
+    `sig=${sig ? 1 : 0}`, `ts=${ts ? 1 : 0}`, `v1=${v1}`, `drift_s=${drift ?? "-"}`, `req=${input.requestId?.trim() ? 1 : 0}`,
+    `qdid=${input.queryDataId ? 1 : 0}`, `bdid=${input.bodyDataId ? 1 : 0}`, `qid=${input.queryId ? 1 : 0}`,
+    `src=${word(input.sourceNews, ["webhooks", "ipn"])}`,
+    `topic=${word(input.topic, ["payment", "merchant_order", "subscription_preapproval", "subscription_authorized_payment", "subscription_preapproval_plan"])}`,
+    `alt=${match}`,
+  ].join(" ");
+}
+
 export function verifyMpSignature(input: { signature: string | null; requestId: string | null; dataId: string | null; secret: string; nowMs?: number; toleranceS?: number }): boolean {
   if (!input.secret || !input.signature || input.signature.length > 512) return false;
   let ts = "";
